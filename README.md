@@ -152,6 +152,7 @@ mise run deploy  # 直前の plan の内容を適用
 
 推し以外の枠は、タイトルか概要欄に推しの YouTube ハンドル (`@OozoraSubaru` など) があればコラボとして扱います。
 名前とチャンネル ID の対応は `holoscope/members.toml` にあります。新しいメンバーを推しにする場合はここに追記してください。
+Web 版での期・ユニットの分け方とファンネームは `web/groups.go` にあります（なければ「そのほか」に並びます）。
 
 ### configuration
 

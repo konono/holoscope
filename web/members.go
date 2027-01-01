@@ -9,7 +9,10 @@ import (
 )
 
 // Member は推しに選べるチャンネル。一覧は Lambda 版と同じ members.toml を使う
-type Member struct{ Name, ChannelID string }
+type Member struct {
+	Name, ChannelID string
+	Fans, Search    string // ファンネームと、絞り込みに使う読みや別名
+}
 
 var memberLine = regexp.MustCompile(`^"([^"\\]+)"\s*=\s*"(UC[\w-]{22})"$`)
 
@@ -31,7 +34,7 @@ func LoadMembers(path string) ([]Member, error) {
 			return nil, fmt.Errorf("%s:%d: invalid or duplicated member", path, i+1)
 		}
 		seen[m[2]] = true
-		members = append(members, Member{m[1], m[2]})
+		members = append(members, Member{Name: m[1], ChannelID: m[2]})
 	}
 	if len(members) == 0 {
 		return nil, fmt.Errorf("%s has no members", path)

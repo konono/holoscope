@@ -47,13 +47,15 @@ type Server struct {
 
 	runner   *Runner
 	members  []Member
+	groups   []Group
 	discord  *http.Client
 	testLock sync.Mutex
 	lastTest map[int64]time.Time
 }
 
 func NewServer(config *Config, store *Store, google *Google, box *Box, runner *Runner, members []Member) *Server {
-	return &Server{config: config, store: store, google: google, box: box, runner: runner, members: members,
+	groups, members := arrange(members)
+	return &Server{config: config, store: store, google: google, box: box, runner: runner, members: members, groups: groups,
 		discord: newDiscordClient(), lastTest: map[int64]time.Time{}}
 }
 
@@ -193,7 +195,7 @@ func (s *Server) renderHome(c *echo.Context, status int, p page) error {
 	if p.Message == "" {
 		p.Message = noticeErrors[c.QueryParam("done")]
 	}
-	return c.Render(status, "home.html", settingsPage{page: p, Settings: v, Members: s.members,
+	return c.Render(status, "home.html", settingsPage{page: p, Settings: v, Oshi: oshi(s.groups, v.Favorites),
 		Notice: notices[c.QueryParam("done")], Sync: state})
 }
 

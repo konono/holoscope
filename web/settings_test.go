@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestFavorites(t *testing.T) {
 	a, b, _ := memberApp(t)
 	m := a.server.members
 	_, body := b.do("GET", "/favorites", nil)
-	check(t, strings.Count(body, `name="channel"`) == len(m) && !strings.Contains(body, " checked"), "all members should be listed, unchecked")
+	check(t, strings.Count(body, `name="channel"`) == len(m)+1 && !strings.Contains(body, " checked"), "all members should be listed, unchecked (白上フブキ twice)")
 
 	form := url.Values{"channel": {m[0].ChannelID, m[1].ChannelID, m[1].ChannelID, "UCunknown"}}
 	resp, _ := b.do("POST", "/favorites", form)
@@ -152,13 +153,59 @@ func TestParseWebhookURL(t *testing.T) {
 
 func TestLoadMembers(t *testing.T) {
 	members, err := LoadMembers("../holoscope/members.toml")
-	check(t, err == nil && len(members) == 89, "the shared list should be readable")
+	check(t, err == nil && len(members) == 91, "the shared list should be readable")
 	path := filepath.Join(t.TempDir(), "members.toml")
 	for _, bad := range []string{"", `"a" = "x"`, "[section]"} {
 		os.WriteFile(path, []byte(bad), 0o600)
 		_, err := LoadMembers(path)
 		check(t, err != nil, "should be refused: "+bad)
 	}
+}
+
+// members.toml と画面の分類が食い違わず、全員がどこか1か所に並ぶ（兼任の白上フブキだけは2か所）
+func TestMembersAreGrouped(t *testing.T) {
+	members, err := LoadMembers("../holoscope/members.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	known, used := map[string]bool{}, map[string]bool{}
+	for _, m := range members {
+		known[m.Name] = true
+	}
+	use := func(name string) {
+		check(t, known[name] && !used[name], "missing in members.toml or used twice: "+name)
+		used[name] = true
+	}
+	for _, g := range groups {
+		for _, l := range g.listed {
+			if g.ID != "gamers" || l.key != "白上フブキ" {
+				use(l.key)
+			}
+		}
+	}
+	for _, name := range unlisted {
+		use(name)
+	}
+	arranged, all := arrange(append(members, Member{Name: "新メンバー", ChannelID: "new"}))
+	check(t, len(all) == len(members)+1-len(unlisted), "everyone except the unlisted should be selectable")
+	both := 0
+	for _, g := range arranged {
+		for _, m := range g.Members {
+			if m.Name == "白上フブキ" {
+				both++
+			}
+		}
+	}
+	check(t, both == 2, "白上フブキ should be in both 1期生 and ゲーマーズ")
+	// 「箱推しする」は期・ユニットの全員を選ぶので、公式チャンネルを混ぜない
+	for _, g := range arranged {
+		for _, m := range g.Members {
+			check(t, strings.Contains(m.Name, "公式") == false || g.ID == "official", "not a person: "+m.Name)
+			check(t, m.Fans != "" || g.ID == "official" || m.Name == "新メンバー", "no fan name: "+m.Name)
+		}
+	}
+	last := arranged[len(arranged)-1]
+	check(t, last.Name == "そのほか" && len(last.Members) == 1 && last.Members[0].ChannelID == "new", "a new member should be selectable")
 }
 
 // 前の版で作られた DB が、データを失わずに更新される
@@ -183,4 +230,41 @@ func TestUpgradeDatabase(t *testing.T) {
 	token, err := s.RefreshToken(t.Context(), u)
 	v, err2 := s.Settings(t.Context(), u.ID)
 	check(t, err == nil && token == "refresh" && err2 == nil && v.Notify == Notify{true, true, true, true}, "data should survive")
+}
+
+func TestOshi(t *testing.T) {
+	members, err := LoadMembers("../holoscope/members.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arranged, all := arrange(members)
+	show := func(names ...string) string {
+		favorites := map[string]bool{}
+		for _, m := range all {
+			favorites[m.ChannelID] = slices.Contains(names, m.Name)
+		}
+		var got []string
+		for _, g := range oshi(arranged, favorites) {
+			line := g.Name + ":"
+			if g.All {
+				line += "箱推し"
+			} else {
+				for _, m := range g.Members {
+					line += m.Name + ","
+				}
+			}
+			got = append(got, line)
+		}
+		return strings.Join(got, " ")
+	}
+	gamers := []string{"白上フブキ", "大神ミオ", "猫又おかゆ", "戌神ころね"}
+	for want, names := range map[string][]string{
+		"": nil,
+		"1期生:白上フブキ, ホロライブゲーマーズ:大神ミオ,": gamers[:2],
+		"ホロライブゲーマーズ:箱推し":              gamers,
+		"1期生:夏色まつり, ホロライブゲーマーズ:箱推し":   append([]string{"夏色まつり"}, gamers...),
+		"公式チャンネル:ホロライブ 公式,":           {"ホロライブ 公式"},
+	} {
+		check(t, show(names...) == want, show(names...))
+	}
 }
