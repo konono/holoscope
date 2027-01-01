@@ -86,6 +86,8 @@
   .menu-panel { @apply absolute right-0 z-20 mt-2 w-64 rounded-md border bg-card p-1 shadow-md; }
   .menu-item { @apply flex min-h-11 w-full items-center rounded-sm px-3 text-left text-sm hover:bg-accent sm:min-h-9; }
 
+  .oshi dt { @apply mb-1.5 text-sm text-muted-foreground; }
+  .oshi dd { @apply mb-4 last:mb-0; }
   .chips { @apply flex flex-wrap gap-1.5; }
   .chips li { @apply rounded-full bg-primary-soft px-2.5 py-0.5 text-sm font-medium text-primary; }
 
@@ -103,8 +105,19 @@
   .toc.toc { @apply mt-3 mb-0 list-none space-y-0 pl-0; }
   .toc a { @apply flex min-h-11 items-center border-t px-6 font-medium no-underline hover:bg-accent; }
 
-  .members { @apply grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4; }
+  .members { @apply grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5; }
   .members label { @apply flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border bg-card px-3 py-2 text-sm leading-snug font-medium wrap-anywhere shadow-xs transition-colors hover:bg-accent; }
+  .members small { @apply block text-xs font-normal text-muted-foreground; }
+  .generation { @apply mb-10 scroll-mt-20; }
+  /* 見出しのすぐ右にリンクを並べるため、legend を回り込ませる */
+  .generation legend { @apply float-left mr-3 text-xl leading-8 font-bold; }
+  .box-oshi { @apply relative h-8 cursor-pointer align-top text-sm text-muted-foreground underline decoration-input underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-1.5 hover:text-primary hover:decoration-current focus-visible:rounded-sm focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none; }
+  .generation-note { @apply clear-both mb-3 text-sm text-muted-foreground; }
+  .generation-note b { @apply mr-3 font-medium text-foreground; }
+  /* スマホでは、下へ進んでも期・ユニットを移れるように上に残す */
+  .jump-bar { @apply sticky top-0 z-10 -mx-4 mb-4 bg-background sm:static sm:mx-0 sm:mb-6; }
+  .jump { @apply flex gap-2 overflow-x-auto px-4 py-2 sm:py-0 sm:flex-wrap sm:overflow-visible sm:px-0; }
+  .jump a { @apply inline-flex whitespace-nowrap min-h-10 items-center rounded-full border bg-card px-3.5 text-sm font-medium transition-colors hover:bg-accent sm:min-h-8; }
   .members input { @apply size-4.5 shrink-0 accent-primary; }
   .members label:has(:checked) { @apply border-primary bg-primary-soft; }
   .members label:has(:focus-visible) { @apply ring-[3px] ring-ring/50; }

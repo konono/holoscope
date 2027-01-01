@@ -224,7 +224,7 @@ def test_users_are_independent_and_share_requests(world):
     assert statuses == ['ok', 'disconnected', 'calendar_missing', 'error', 'ok']
     assert len(first.items) == len(last.items) == 30
     assert sorted(world.youtube.calls) == [
-        ('channels', 39), ('channels', 50), ('videos', 10), ('videos', 50)]
+        ('channels', 41), ('channels', 50), ('videos', 10), ('videos', 50)]
     assert {to for to, _ in world.sent} == {'1', '5'}
 
 

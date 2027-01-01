@@ -77,7 +77,7 @@
   {{if .Settings.Favorites}}
   <section class="card card-content">
     <div class="mb-3 flex items-center justify-between gap-3"><h2>推し</h2><a class="link text-sm" href="/favorites">変更する</a></div>
-    <ul class="chips">{{range .Members}}{{if index $.Settings.Favorites .ChannelID}}<li>{{.Name}}</li>{{end}}{{end}}</ul>
+    <dl class="oshi">{{range .Oshi}}<dt>{{.Name}}</dt><dd><ul class="chips">{{if .All}}<li>箱推し</li>{{else}}{{range .Members}}<li>{{.Name}}</li>{{end}}{{end}}</ul></dd>{{end}}</dl>
   </section>
   {{end}}
   <section class="card card-content">

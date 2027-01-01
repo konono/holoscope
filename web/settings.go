@@ -102,7 +102,8 @@ func (s *Store) Webhook(ctx context.Context, u *User) (string, error) {
 type settingsPage struct {
 	page
 	Settings *Settings
-	Members  []Member
+	Groups   []Group
+	Oshi     []oshiGroup
 	Notice   string
 	Sync     *SyncState
 }
@@ -129,7 +130,7 @@ func (s *Server) renderSettings(c *echo.Context, status int, name, title, messag
 		return err
 	}
 	return c.Render(status, name, settingsPage{page: page{Title: title, User: u, Message: message},
-		Settings: v, Members: s.members, Notice: notices[c.QueryParam("done")]})
+		Settings: v, Groups: s.groups, Notice: notices[c.QueryParam("done")]})
 }
 
 func (s *Server) favorites(c *echo.Context) error {
