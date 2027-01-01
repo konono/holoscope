@@ -24,7 +24,7 @@ from holoscope.members import load_members
 from .notify import combine, send
 from .pace import Limiter
 from .source import Source
-from .store import LockLost, Store
+from .store import LockLost, Stopped, Store, allowed_by
 from .sync import CalendarMissing, Disconnected, WebHealth, build_calendar, sync_user
 
 log = logging.getLogger('web_runner')
@@ -49,7 +49,7 @@ class Runner:
         # 上限は Google が1分10,000回、Discord が1秒50回
         self.google = Limiter(6000 if fresh else 2000)
         self.discord = Limiter(notices_per_second * 60)
-        self.store = Store(env['DATABASE_PATH'], env['ENCRYPTION_KEY'])
+        self.store = Store(env['DATABASE_PATH'], env['ENCRYPTION_KEY'], allowed_by(env))
         self.health = WebHealth(self.store, env.get('ALERT_WEBHOOK_URL'))
         youtube = build('youtube', 'v3', developerKey=env['YOUTUBE_API_KEY'])
         self.source = Source(youtube, self.health, self.store, fresh)
@@ -130,6 +130,8 @@ class Runner:
         except LockLost:
             # 結果は、後から始めたプロセスが保存する
             status = 'busy'
+        except Stopped:
+            status = 'stopped'
         except Disconnected:
             status = 'disconnected'
             self.store.save_result(user, status, [])
@@ -148,8 +150,9 @@ class Runner:
         try:
             result = None
             for content, keys in combine(messages):
-                if result != 'gone':
-                    result = send(user.webhook_url, content, self.discord)
+                if result not in ('gone', 'stopped'):
+                    result = send(user.webhook_url, content, self.discord,
+                                  lambda: self.store.active(user.id))
                 self.store.finish_soon(user.id, keys, sent=result == 'sent')
             if result == 'gone':
                 log.warning(f'user {user.id}: the Discord webhook no longer exists')

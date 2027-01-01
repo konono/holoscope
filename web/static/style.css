@@ -44,3 +44,23 @@ input[type=url], input[type=search] { display: block; width: 100%; padding: .625
 .streams li { padding: .5rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .streams li:first-child { border-top: 0; }
 .streams span { display: block; color: var(--muted); font-size: .875rem; }
+.tabs { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: 0 0 1.5rem; border-bottom: 1px solid var(--line); }
+.tabs a { padding: .5rem 0; text-decoration: none; }
+.tabs [aria-current] { border-bottom: 2px solid var(--accent); font-weight: 600; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 1rem; margin: 0; }
+.stats div { display: flex; flex-direction: column; justify-content: space-between; }
+.stats dt, .facts dt { color: var(--muted); font-size: .875rem; }
+.stats dd { margin: 0; font-size: 1.5rem; font-weight: 600; line-height: 1.4; }
+.facts { display: grid; grid-template-columns: minmax(7rem, auto) 1fr; gap: .375rem 1rem; align-items: baseline; margin: 0 0 1rem; }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .875rem; white-space: nowrap; }
+th, td { padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--line); text-align: left; }
+th { color: var(--muted); font-weight: 600; }
+textarea, select, input[type=email] { display: block; width: 100%; margin: 0 0 .75rem; padding: .625rem .75rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--bg); color: var(--text); font: inherit; }
+.search { margin: 0 0 1.5rem; }
+.rows { margin: 0; padding: 0; list-style: none; }
+.rows li { display: flex; justify-content: space-between; gap: 1rem; padding: .5rem 0; border-top: 1px solid var(--line); }
+.rows form { margin: 0; flex: none; }
+.wrap { overflow-wrap: anywhere; min-width: 0; }
+.announcement { width: calc(100% - 2.5rem); max-width: 41.5rem; margin: 0 auto 1rem; white-space: pre-line; overflow-wrap: anywhere; }

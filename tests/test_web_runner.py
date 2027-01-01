@@ -161,7 +161,7 @@ class World:
         self.youtube = FakeYoutube(self.videos)
         env = {'DATABASE_PATH': str(self.path), 'ENCRYPTION_KEY': base64.b64encode(KEY).decode(),
                'YOUTUBE_API_KEY': 'k', 'GOOGLE_CLIENT_ID': 'i', 'GOOGLE_CLIENT_SECRET': 's',
-               'ALERT_WEBHOOK_URL': 'https://discord.example/admin'}
+               'ALERT_WEBHOOK_URL': 'https://discord.example/admin', 'ALLOWED_EMAILS': 'X@example.com'}
         with patch.object(runner, 'build', return_value=self.youtube), \
                 patch.object(runner, 'build_calendar', self._connect), \
                 patch('requests.get', self._get), patch('requests.post', self._post):
@@ -334,7 +334,7 @@ def test_refresh_errors():
 
 def test_missing_database_is_not_created(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
-        Store(tmp_path / 'none.db', base64.b64encode(KEY))
+        Store(tmp_path / 'none.db', base64.b64encode(KEY), lambda email: True)
     assert not list(tmp_path.iterdir())
 
 

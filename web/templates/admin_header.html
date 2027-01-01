@@ -1,0 +1,9 @@
+{{define "admin-header"}}{{template "header" .}}
+<h1>{{.Title}}</h1>
+<nav class="tabs" aria-label="管理">
+  <a href="/admin"{{if eq .Tab "home"}} aria-current="page"{{end}}>概要</a>
+  <a href="/admin/users"{{if eq .Tab "users"}} aria-current="page"{{end}}>利用者</a>
+  <a href="/admin/invites"{{if eq .Tab "invites"}} aria-current="page"{{end}}>招待</a>
+</nav>
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{end}}

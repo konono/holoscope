@@ -10,8 +10,9 @@
 <body>
 <header>
   <a class="brand" href="/">holoscope</a>
-  {{with .User}}<form method="post" action="/logout"><span>{{.Email}}</span><button class="link">ログアウト</button></form>{{end}}
+  {{with .User}}<form method="post" action="/logout">{{if .Admin}}<a href="/admin">管理</a>{{end}}<span>{{.Email}}</span><button class="link">ログアウト</button></form>{{end}}
 </header>
+{{with announcement}}<p class="notice announcement" role="status">{{.}}</p>{{end}}
 <main>
 {{end}}
 {{define "footer"}}</main>

@@ -198,6 +198,11 @@ func (r *Runner) run(ctx context.Context, ids []int64, fresh bool) error {
 			slog.Error("could not save the sync failure", "error", err)
 		}
 	}
+	if ctx.Err() == nil {
+		if err := r.store.SaveRun(ctx, start, fresh, len(ids), err != nil); err != nil {
+			slog.Error("could not save the sync result", "error", err)
+		}
+	}
 	slog.Info("sync finished", "scheduled", fresh, "users", len(ids), "ms", time.Since(start).Milliseconds())
 	return err
 }

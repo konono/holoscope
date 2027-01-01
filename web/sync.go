@@ -74,11 +74,12 @@ func (s *Store) SyncState(ctx context.Context, userID int64) (*SyncState, error)
 	return v, rows.Err()
 }
 
-// SyncTargets は、定期的に同期する利用者を返す。招待を取り消した人は含めない
+// SyncTargets は、定期的に同期する利用者を返す。招待を取り消した人と、利用を停止した人は含めない
 func (s *Store) SyncTargets(ctx context.Context, allowed func(email string) bool) ([]int64, error) {
 	// 連携切れとカレンダーの削除は、利用者が画面で直すまで同期できない
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, email FROM users WHERE calendar_id <> '' AND sync_status NOT IN (?, ?)`,
+		SELECT id, email, EXISTS (SELECT 1 FROM invites WHERE invites.email = users.email)
+		FROM users WHERE calendar_id <> '' AND NOT blocked AND sync_status NOT IN (?, ?)`,
 		syncDisconnected, syncCalendarMissing)
 	if err != nil {
 		return nil, err
@@ -88,10 +89,11 @@ func (s *Store) SyncTargets(ctx context.Context, allowed func(email string) bool
 	for rows.Next() {
 		var id int64
 		var email string
-		if err := rows.Scan(&id, &email); err != nil {
+		var invited bool
+		if err := rows.Scan(&id, &email, &invited); err != nil {
 			return nil, err
 		}
-		if allowed(email) {
+		if invited || allowed(email) {
 			ids = append(ids, id)
 		}
 	}

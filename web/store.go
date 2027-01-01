@@ -74,6 +74,23 @@ var migrations = []string{
 	// text は送り直すための本文、sent_by は送信中のプロセス
 	`ALTER TABLE soon_sent ADD COLUMN text TEXT NOT NULL DEFAULT '';
 	ALTER TABLE soon_sent ADD COLUMN sent_by TEXT NOT NULL DEFAULT '';`,
+	// 管理画面で使う。invites は画面から招待した人、sync_runs は同期の実績
+	`ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN last_login_at INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE invites (
+		email TEXT PRIMARY KEY COLLATE NOCASE,
+		created_at INTEGER NOT NULL
+	) STRICT, WITHOUT ROWID;
+	CREATE TABLE sync_runs (
+		id INTEGER PRIMARY KEY,
+		started_at INTEGER NOT NULL,
+		duration_ms INTEGER NOT NULL,
+		scheduled INTEGER NOT NULL,
+		users INTEGER NOT NULL,
+		failed INTEGER NOT NULL,
+		crashed INTEGER NOT NULL
+	) STRICT;
+	CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;`,
 }
 
 type User struct {
@@ -81,6 +98,8 @@ type User struct {
 	GoogleSub  string
 	Email      string
 	CalendarID string
+	// Admin は、設定の ADMIN_EMAILS にある人なら true
+	Admin bool
 }
 
 type Store struct {
@@ -241,6 +260,9 @@ func (s *Store) CreateSession(ctx context.Context, token string, userID int64) e
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at <= ?", now.Unix()); err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE users SET last_login_at = ? WHERE id = ?", now.Unix(), userID); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
 		hashSession(token), userID, now.Add(sessionLifetime).Unix())
 	return err
@@ -251,7 +273,7 @@ func (s *Store) SessionUser(ctx context.Context, token string) (*User, error) {
 	u := &User{}
 	err := s.db.QueryRowContext(ctx, `
 		SELECT u.id, u.google_sub, u.email, u.calendar_id FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = ? AND s.expires_at > ?`, hashSession(token), time.Now().Unix()).
+		WHERE s.token_hash = ? AND s.expires_at > ? AND NOT u.blocked`, hashSession(token), time.Now().Unix()).
 		Scan(&u.ID, &u.GoogleSub, &u.Email, &u.CalendarID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
