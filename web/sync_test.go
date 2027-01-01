@@ -13,7 +13,7 @@ import (
 // fakeSync は web_runner の代わりに、結果だけを DB に書く
 func (a *app) fakeSync(status string) *[][]int64 {
 	var calls [][]int64
-	a.server.runner.exec = func(_ context.Context, ids []int64) error {
+	a.server.runner.exec = func(_ context.Context, ids []int64, _ bool) error {
 		calls = append(calls, ids)
 		for _, id := range ids {
 			if _, err := a.store.db.Exec("UPDATE users SET sync_status = ?, synced_at = ? WHERE id = ?", status, time.Now().Unix(), id); err != nil {
@@ -62,7 +62,7 @@ func TestManualSync(t *testing.T) {
 
 func TestRunnerFailureIsShown(t *testing.T) {
 	a, b, _ := memberApp(t)
-	a.server.runner.exec = func(context.Context, []int64) error { return errors.New("crashed") }
+	a.server.runner.exec = func(context.Context, []int64, bool) error { return errors.New("crashed") }
 	a.choose(b)
 	a.server.runner.runPending(t.Context())
 	_, body := b.do("GET", "/", nil)
@@ -72,7 +72,7 @@ func TestRunnerFailureIsShown(t *testing.T) {
 func TestRequestDuringSyncRunsAgain(t *testing.T) {
 	a, _, _ := memberApp(t)
 	r := a.server.runner
-	r.exec = func(context.Context, []int64) error {
+	r.exec = func(context.Context, []int64, bool) error {
 		check(t, r.Busy(1), "should be busy while running")
 		r.Request(1)
 		return nil
@@ -135,7 +135,47 @@ func TestRunnerCommand(t *testing.T) {
 	a := newApp(t)
 	a.config.DatabasePath = "/tmp/x.db"
 	a.config.RunnerDir = t.TempDir()
-	a.config.RunnerCommand = []string{"sh", "-c", `test "$1 $2" = "3 5" && test "$DATABASE_PATH" = /tmp/x.db`, "sh"}
-	check(t, a.server.runner.command(t.Context(), []int64{3, 5}) == nil, "the command should receive the user IDs")
-	check(t, a.server.runner.command(t.Context(), []int64{1}) != nil, "a failure should be reported")
+	a.config.RunnerCommand = []string{"sh", "-c", `test "$*" = "--fresh 3 5" && test "$DATABASE_PATH" = /tmp/x.db`, "sh"}
+	check(t, a.server.runner.command(t.Context(), []int64{3, 5}, true) == nil, "the command should receive the user IDs")
+	check(t, a.server.runner.command(t.Context(), []int64{1}, false) != nil, "a failure should be reported")
+}
+
+func TestRequestsAreLimitedPerUser(t *testing.T) {
+	a, b, _ := memberApp(t)
+	calls := a.fakeSync("ok")
+	r := a.server.runner
+	for range requestLimit {
+		a.choose(b)
+		a.choose(b) // 待機中の依頼は数えない
+		r.runPending(t.Context())
+	}
+	check(t, len(*calls) == requestLimit, "requests below the limit should run")
+	resp, _ := b.do("POST", "/favorites", url.Values{"channel": {a.server.members[1].ChannelID}})
+	check(t, resp.Header.Get("Location") == "/?done=later" && !r.Busy(1), "saving should not start a sync over the limit")
+	settings, _ := a.store.Settings(t.Context(), 1)
+	check(t, settings.Favorites[a.server.members[1].ChannelID], "favorites must still be saved")
+	a.store.db.Exec("UPDATE users SET synced_at = 1")
+	resp, _ = b.do("POST", "/sync", nil)
+	check(t, resp.Header.Get("Location") == "/?done=limited" && !r.Busy(1), "manual sync should be limited")
+	check(t, r.RequestLimited(2), "other users should not be affected")
+	for i := range r.recent[1] {
+		r.recent[1][i] = time.Now().Add(-requestWindow)
+	}
+	check(t, r.RequestLimited(1), "should work again after the window")
+}
+
+func TestOnlyScheduledSyncIsFresh(t *testing.T) {
+	a := newApp(t)
+	r := a.server.runner
+	var got []bool
+	r.exec = func(_ context.Context, _ []int64, fresh bool) error {
+		got = append(got, fresh)
+		return nil
+	}
+	r.fresh = true // Loop の定期実行と同じ
+	r.Request(1)
+	r.runPending(t.Context())
+	r.Request(1)
+	r.runPending(t.Context())
+	check(t, slices.Equal(got, []bool{true, false}), "only the scheduled sync should be fresh")
 }

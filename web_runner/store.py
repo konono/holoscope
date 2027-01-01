@@ -82,10 +82,14 @@ class Store:
             'INSERT OR IGNORE INTO soon_sent (user_id, video_id, start_at) VALUES (?, ?, ?)',
             (user_id, video_id, start_at)).rowcount == 1
 
-    def health(self):
-        row = self.db.execute("SELECT value FROM runner_state WHERE key = 'health'").fetchone()
+    def tracked_video_ids(self):
+        """全員の画面に出ている、配信中とこれからの配信を返す"""
+        return [r['video_id'] for r in self.db.execute('SELECT DISTINCT video_id FROM streams')]
+
+    def state(self, key):
+        row = self.db.execute('SELECT value FROM runner_state WHERE key = ?', (key,)).fetchone()
         return json.loads(row['value']) if row else {}
 
-    def save_health(self, state):
-        self.db.execute("INSERT INTO runner_state (key, value) VALUES ('health', ?) "
-                        'ON CONFLICT (key) DO UPDATE SET value = excluded.value', (json.dumps(state),))
+    def save_state(self, key, value):
+        self.db.execute('INSERT INTO runner_state (key, value) VALUES (?, ?) '
+                        'ON CONFLICT (key) DO UPDATE SET value = excluded.value', (key, json.dumps(value)))

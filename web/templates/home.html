@@ -41,7 +41,7 @@
   <p class="alert" role="alert">{{.Sync.Last}} の同期に失敗しました。次の同期でもう一度試します。</p>
   {{end}}
   {{if and .Settings.Favorites (not .Sync.Busy)}}
-  <p class="note">15分ごとに自動で同期します。次は {{.Sync.Next}} ごろです。</p>
+  <p class="note">15分ごとに自動で同期します。次は {{.Sync.Next}} ごろです。「今すぐ同期」では、最大5分前に取得した情報を使うことがあります。</p>
   {{end}}
   <div class="actions">
     {{if and .Settings.Favorites (not .Sync.Busy)}}<form method="post" action="/sync"><button class="button">今すぐ同期</button></form>{{end}}

@@ -107,6 +107,8 @@ type settingsPage struct {
 
 var notices = map[string]string{
 	"favorites": "推しを保存しました。",
+	"later":     "推しを保存しました。同期の回数が上限に達したため、次の自動同期で反映します。",
+	"limited":   "同期の回数が上限に達しました。次の自動同期をお待ちください。",
 	"recent":    "さきほど同期したばかりです。30秒ほど空けてお試しください。",
 	"notify":    "通知の種類を保存しました。",
 	"webhook":   "Discordの通知先を登録しました。",
@@ -148,8 +150,8 @@ func (s *Server) saveFavorites(c *echo.Context) error {
 	if err := s.store.SaveFavorites(c.Request().Context(), u.ID, ids); err != nil {
 		return err
 	}
-	if u.CalendarID != "" {
-		s.runner.Request(u.ID)
+	if u.CalendarID != "" && !s.runner.RequestLimited(u.ID) {
+		return c.Redirect(http.StatusSeeOther, "/?done=later")
 	}
 	return c.Redirect(http.StatusSeeOther, "/?done=favorites")
 }

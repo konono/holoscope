@@ -16,24 +16,32 @@ import (
 const (
 	syncInterval = 15 * time.Minute
 	syncTimeout  = 10 * time.Minute
+
+	// 1人が手動の同期と推しの保存で始められるのは、1時間にこの回数まで
+	requestLimit  = 10
+	requestWindow = time.Hour
 )
 
 // Runner は、Python の web_runner を15分ごとと、依頼された時に1つずつ起動する
 type Runner struct {
 	store  *Store
 	config *Config
-	// exec は指定した利用者を同期する。テストで差し替える
-	exec func(ctx context.Context, ids []int64) error
+	// exec は指定した利用者を同期する。fresh なら必ず最新の情報を取得する。テストで差し替える
+	exec func(ctx context.Context, ids []int64, fresh bool) error
 
 	mu      sync.Mutex
 	pending map[int64]bool
 	running map[int64]bool
-	wake    chan struct{}
+	fresh   bool
+	// recent は、利用者ごとの最近の依頼の時刻
+	recent map[int64][]time.Time
+	wake   chan struct{}
 }
 
 func NewRunner(config *Config, store *Store) *Runner {
 	r := &Runner{store: store, config: config, pending: map[int64]bool{}, running: map[int64]bool{},
-		wake: make(chan struct{}, 1)}
+		recent: map[int64][]time.Time{},
+		wake:   make(chan struct{}, 1)}
 	r.exec = r.command
 	return r
 }
@@ -49,6 +57,25 @@ func (r *Runner) Request(ids ...int64) {
 	case r.wake <- struct{}{}:
 	default:
 	}
+}
+
+// RequestLimited は、回数の上限までなら同期を依頼する。上限に達していれば何もせず false を返す
+func (r *Runner) RequestLimited(id int64) bool {
+	now := time.Now()
+	r.mu.Lock()
+	// すでに待機中なら、まとめて1回で済むので数えない
+	if !r.pending[id] {
+		recent := slices.DeleteFunc(r.recent[id], func(t time.Time) bool { return now.Sub(t) >= requestWindow })
+		if len(recent) >= requestLimit {
+			r.recent[id] = recent
+			r.mu.Unlock()
+			return false
+		}
+		r.recent[id] = append(recent, now)
+	}
+	r.mu.Unlock()
+	r.Request(id)
+	return true
 }
 
 // Busy は、同期の待機中か実行中なら true を返す
@@ -74,6 +101,9 @@ func (r *Runner) Loop(ctx context.Context) {
 			if err != nil {
 				slog.Error("could not list users to sync", "error", err)
 			}
+			r.mu.Lock()
+			r.fresh = true
+			r.mu.Unlock()
 			r.Request(ids...)
 		case <-r.wake:
 			r.runPending(ctx)
@@ -85,10 +115,12 @@ func (r *Runner) runPending(ctx context.Context) {
 	r.mu.Lock()
 	r.running, r.pending = r.pending, map[int64]bool{}
 	ids := slices.Sorted(maps.Keys(r.running))
+	fresh := r.fresh
+	r.fresh = false
 	r.mu.Unlock()
 	if len(ids) > 0 {
 		start := time.Now()
-		if err := r.exec(ctx, ids); err != nil && ctx.Err() == nil {
+		if err := r.exec(ctx, ids, fresh); err != nil && ctx.Err() == nil {
 			slog.Error("sync failed", "error", err)
 			if err := r.store.MarkSyncFailed(ctx, ids, start); err != nil {
 				slog.Error("could not save the sync failure", "error", err)
@@ -101,10 +133,13 @@ func (r *Runner) runPending(ctx context.Context) {
 	r.mu.Unlock()
 }
 
-func (r *Runner) command(ctx context.Context, ids []int64) error {
+func (r *Runner) command(ctx context.Context, ids []int64, fresh bool) error {
 	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
 	defer cancel()
 	args := slices.Clone(r.config.RunnerCommand[1:])
+	if fresh {
+		args = append(args, "--fresh")
+	}
 	for _, id := range ids {
 		args = append(args, strconv.FormatInt(id, 10))
 	}

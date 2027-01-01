@@ -3,6 +3,7 @@ import json
 import pathlib
 import re
 import sqlite3
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -17,7 +18,7 @@ from holoscope.core import Holoscope
 from holoscope.datamodel import DiscordConfiguration, YoutubeConfiguration
 from holoscope.members import load_members
 from web_runner import __main__ as runner
-from web_runner import sync
+from web_runner import source, sync
 from web_runner.store import Store
 
 ROOT = pathlib.Path(__file__).parent.parent
@@ -126,6 +127,14 @@ class World:
         self.db.execute('DELETE FROM favorites WHERE user_id = ?', (user_id,))
         self.db.executemany('INSERT INTO favorites VALUES (?, ?)', [(user_id, c) for c in channels])
 
+    def state(self, key):
+        row = self.db.execute('SELECT value FROM runner_state WHERE key = ?', (key,)).fetchone()
+        return json.loads(row[0])
+
+    def age_snapshot(self, seconds):
+        self.db.execute("UPDATE runner_state SET value = json_set(value, '$.fetched_at', ?)"
+                        " WHERE key = 'snapshot'", (time.time() - seconds,))
+
     def status(self, user_id):
         return self.db.execute('SELECT sync_status FROM users WHERE id = ?', (user_id,)).fetchone()[0]
 
@@ -145,7 +154,7 @@ class World:
         self.sent.append((url.rsplit('/', 1)[1], json['content'].split('\n')[0]))
         return SimpleNamespace(ok=True)
 
-    def run(self, *user_ids):
+    def run(self, *user_ids, fresh=True):
         self.sent.clear()
         self.youtube = FakeYoutube(self.videos)
         env = {'DATABASE_PATH': str(self.path), 'ENCRYPTION_KEY': base64.b64encode(KEY).decode(),
@@ -154,7 +163,7 @@ class World:
         with patch.object(runner, 'build', return_value=self.youtube), \
                 patch.object(runner, 'build_calendar', self._connect), \
                 patch('requests.get', self._get), patch('requests.post', self._post):
-            runner.run(list(user_ids), env)
+            runner.run(list(user_ids), env, fresh)
         return [text for _, text in self.sent]
 
 
@@ -305,7 +314,7 @@ def test_holodule_failure_alerts_the_operator_once(world):
     assert len(calendar.items) == 1 and world.status(1) == 'partial'
     world.holodule = None
     assert '復旧' in world.run(1)[0]
-    assert json.loads(world.db.execute('SELECT value FROM runner_state').fetchone()[0])['healthy']
+    assert world.state('health')['healthy']
 
 
 def test_users_without_a_calendar_are_skipped(world):
@@ -327,3 +336,85 @@ def test_missing_database_is_not_created(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
         Store(tmp_path / 'none.db', base64.b64encode(KEY))
     assert not list(tmp_path.iterdir())
+
+
+def test_manual_sync_reuses_recent_results(world):
+    calendar = world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU), video(vid(2), SUBARU)]
+    world.run(1)
+    used = world.state('quota')['units']
+    assert used == 3  # チャンネル2回、動画1回
+
+    # 推しを変えても、保存した結果からすぐに反映できる
+    world.choose(1, OKAYU, SUBARU)
+    with patch.object(world, '_get', side_effect=AssertionError):
+        for _ in range(20):
+            world.run(1, fresh=False)
+            assert world.youtube.calls == []
+    assert len(calendar.items) == 2 and world.state('quota')['units'] == used
+
+    world.age_snapshot(source.REUSE_SECONDS + 1)
+    world.run(1, fresh=False)
+    assert len(world.youtube.calls) == 3
+    world.run(1)
+    assert len(world.youtube.calls) == 3  # 自動の同期は必ず取り直す
+
+
+def test_reusing_results_does_not_extend_their_life(world):
+    world.add_user(1, OKAYU)
+    world.add_user(2, OKAYU)
+    world.videos = [video(vid(1), OKAYU), video(vid(2), OKAYU)]
+    world.run(1)
+    world.age_snapshot(200)
+    before = world.state('snapshot')['fetched_at']
+    # 2人目だけが追跡している、ホロジュールにない配信を追加で取得する
+    world.videos.append(video(vid(3), OKAYU))
+    world.db.execute("INSERT INTO streams VALUES (2, ?, 'T', 1, 0)", (vid(3),))
+    world.run(2, fresh=False)
+    assert world.youtube.calls == [('videos', 1)]
+    assert vid(3) in world.state('snapshot')['videos'] and world.state('snapshot')['fetched_at'] == before
+
+
+def test_manual_sync_stops_fetching_near_the_limit(world):
+    calendar = world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU), video(vid(2), SUBARU)]
+    world.run(1)
+    quota = {**world.state('quota'), 'units': source.MANUAL_LIMIT}
+    world.db.execute("UPDATE runner_state SET value = ? WHERE key = 'quota'", (json.dumps(quota),))
+    world.age_snapshot(20 * 60)
+    world.choose(1, SUBARU)
+    world.run(1, fresh=False)
+    assert world.youtube.calls == [] and world.status(1) == 'ok'
+    actors = [body['extendedProperties']['private']['actor'] for body in calendar.items.values()]
+    assert actors == ['大空スバル']
+
+    world.age_snapshot(source.STALE_SECONDS + 1)
+    with pytest.raises(source.LimitReached):
+        world.run(1, fresh=False)
+    world.run(1)
+    assert world.youtube.calls  # 自動の同期は続ける
+    quota['day'] = '2000-01-01'
+    world.db.execute("UPDATE runner_state SET value = ? WHERE key = 'quota'", (json.dumps(quota),))
+    world.run(1)
+    assert world.state('quota')['units'] == 3  # 日付が変わると数え直す
+
+
+def test_fallback_results_are_reused(world):
+    first, second = world.add_user(1, OKAYU), world.add_user(2, OKAYU)
+    world.holodule = requests.ConnectionError()
+    world.videos = [video(vid(1), OKAYU)]
+    with patch('holoscope.uploads.find_video_ids', return_value=[vid(1)]) as search:
+        world.run(1)
+        world.run(2, fresh=False)
+        assert search.call_count == 1
+    assert len(first.items) == len(second.items) == 1
+    assert world.state('quota')['units'] == 2 + len(MEMBERS) + 1
+
+
+def test_youtube_failure_is_not_repeated_for_every_user(world):
+    for n in range(1, 6):
+        world.add_user(n, OKAYU)
+    error = HttpError(SimpleNamespace(status=403, reason='x'), b'')
+    with patch.object(FakeYoutube, 'channels', side_effect=error) as api:
+        world.run(1, 2, 3, 4, 5)
+    assert api.call_count == 1 and {world.status(n) for n in range(1, 6)} == {'error'}

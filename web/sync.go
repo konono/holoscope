@@ -116,7 +116,9 @@ func (s *Server) syncNow(c *echo.Context) error {
 		if time.Since(state.SyncedAt) < manualSyncInterval {
 			return c.Redirect(http.StatusSeeOther, "/?done=recent")
 		}
-		s.runner.Request(u.ID)
+		if !s.runner.RequestLimited(u.ID) {
+			return c.Redirect(http.StatusSeeOther, "/?done=limited")
+		}
 	}
 	return c.Redirect(http.StatusSeeOther, "/")
 }

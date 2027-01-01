@@ -52,12 +52,16 @@ class WebHealth(HealthMonitor):
     def __init__(self, store, webhook_url=None):
         self.store = store
         self.notifier = DiscordNotifier(webhook_url)
-        self._state = store.health()
+        self._state = store.state('health')
         self._claimed = None
 
     def _update(self, **values):
         self._state.update(values)
-        self.store.save_health(self._state)
+        self.store.save_state('health', self._state)
+
+    def reuse(self, fallback):
+        """前回の結果を使い回す時は、代替取得をするかどうかも前回に合わせる"""
+        self._claimed = fallback
 
     def claim_fallback(self):
         # 1回の実行では、全員が同じ判断に従う
