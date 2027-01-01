@@ -33,11 +33,12 @@ mise run dry-run
 ### Web版 (開発中)
 
 `web/` は、Google でログインして専用のカレンダーを作り、推しを Web で管理するためのアプリです (Go + Echo)。
-Lambda 版とは独立していて、`holoscope/` のコードや設定には影響しません。今はログイン、カレンダーの作成、推しと Discord 通知の設定、退会までできます。予定の登録と通知の送信は、これから作ります。
+Lambda 版とは独立していて、`holoscope/` のコードや設定には影響しません。推しの配信予定を、利用者ごとのカレンダーに登録し、Discord に通知します。
+推しを保存した時、「今すぐ同期」を押した時、15分ごと (毎時0・15・30・45分) に同期します。同期は `web_runner/` が `holoscope/` のコードを使って行います。
 
 1. Lambda 版とは別の Google Cloud プロジェクトを作り、Google Calendar API を有効にする
 2. 「ウェブ アプリケーション」の OAuth クライアントを作り、リダイレクト URI に `http://localhost:8080/auth/callback` を登録する
-3. 次を実行し、`web/.env` にクライアント ID、シークレット、利用する人のメールアドレスを書く
+3. 次を実行し、`web/.env` にクライアント ID、シークレット、利用する人のメールアドレス、YouTube の API キーを書く
 
 ```
 mise run web-init   # 暗号化キー入りの web/.env を作る

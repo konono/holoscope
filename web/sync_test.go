@@ -1,0 +1,141 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeSync は web_runner の代わりに、結果だけを DB に書く
+func (a *app) fakeSync(status string) *[][]int64 {
+	var calls [][]int64
+	a.server.runner.exec = func(_ context.Context, ids []int64) error {
+		calls = append(calls, ids)
+		for _, id := range ids {
+			if _, err := a.store.db.Exec("UPDATE users SET sync_status = ?, synced_at = ? WHERE id = ?", status, time.Now().Unix(), id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return &calls
+}
+
+func (a *app) choose(b *browser) {
+	b.do("POST", "/favorites", url.Values{"channel": {a.server.members[0].ChannelID}})
+}
+
+func TestSavingFavoritesStartsSync(t *testing.T) {
+	a, b, _ := memberApp(t)
+	calls := a.fakeSync("ok")
+	a.choose(b)
+	_, body := b.do("GET", "/", nil)
+	check(t, strings.Contains(body, "同期しています") && strings.Contains(body, `http-equiv="refresh"`) && !strings.Contains(body, "今すぐ同期"), body)
+
+	a.server.runner.runPending(t.Context())
+	a.store.db.Exec("INSERT INTO streams VALUES (1, 'live0000000', '<b>Live</b>', 1, 1), (1, 'next0000000', 'Next', 1798801200, 0)")
+	_, body = b.do("GET", "/", nil)
+	check(t, len(*calls) == 1 && strings.Contains(body, "に同期しました") && strings.Contains(body, "次は") && !strings.Contains(body, `http-equiv="refresh"`), body)
+	check(t, strings.Contains(body, "配信中") && strings.Contains(body, "&lt;b&gt;Live") && strings.Contains(body, "1月1日 20:00"), body)
+	check(t, strings.Index(body, "Live&lt;") < strings.Index(body, ">Next<"), "live streams come first")
+}
+
+func TestManualSync(t *testing.T) {
+	a, b, _ := memberApp(t)
+	calls := a.fakeSync("ok")
+	b.do("POST", "/sync", nil)
+	b.do("POST", "/sync", nil)
+	a.server.runner.runPending(t.Context())
+	check(t, len(*calls) == 1, "repeated requests should be merged")
+	resp, _ := b.do("POST", "/sync", nil)
+	check(t, resp.Header.Get("Location") == "/?done=recent" && !a.server.runner.Busy(1), "should wait after a recent sync")
+	a.store.db.Exec("UPDATE users SET synced_at = 1")
+	b.do("POST", "/sync", nil)
+	check(t, a.server.runner.Busy(1), "should sync again later")
+	resp, _ = a.browser().do("POST", "/sync", nil)
+	check(t, resp.Header.Get("Location") == "/", "needs a login")
+}
+
+func TestRunnerFailureIsShown(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.server.runner.exec = func(context.Context, []int64) error { return errors.New("crashed") }
+	a.choose(b)
+	a.server.runner.runPending(t.Context())
+	_, body := b.do("GET", "/", nil)
+	check(t, strings.Contains(body, "の同期に失敗しました") && strings.Contains(body, "今すぐ同期"), body)
+}
+
+func TestRequestDuringSyncRunsAgain(t *testing.T) {
+	a, _, _ := memberApp(t)
+	r := a.server.runner
+	r.exec = func(context.Context, []int64) error {
+		check(t, r.Busy(1), "should be busy while running")
+		r.Request(1)
+		return nil
+	}
+	r.Request(1)
+	r.runPending(t.Context())
+	check(t, r.Busy(1), "a request during a sync must not be lost")
+}
+
+func TestReconnectResumesSync(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.fakeSync("disconnected")
+	a.choose(b)
+	a.server.runner.runPending(t.Context())
+	_, body := b.do("GET", "/", nil)
+	check(t, strings.Contains(body, "Googleに再接続") && !strings.Contains(body, "今すぐ同期"), body)
+	b.login()
+	check(t, a.server.runner.Busy(1) && len(a.google.calendars) == 1, "should sync again with the same calendar")
+}
+
+func TestDeletedCalendarCanBeRecreated(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.fakeSync("calendar_missing")
+	a.choose(b)
+	a.server.runner.runPending(t.Context())
+	_, body := b.do("GET", "/", nil)
+	check(t, strings.Contains(body, "新しいカレンダーを作成"), body)
+	a.fakeSync("ok")
+	var before, after string
+	a.store.db.QueryRow("SELECT calendar_id FROM users").Scan(&before)
+	b.do("POST", "/calendar", nil)
+	b.do("POST", "/calendar", nil)
+	a.store.db.QueryRow("SELECT calendar_id FROM users").Scan(&after)
+	check(t, before != after && len(a.google.calendars) == 2, "exactly one new calendar should be created")
+	a.server.runner.runPending(t.Context())
+	_, body = b.do("GET", "/", nil)
+	check(t, strings.Contains(body, "に同期しました"), body)
+}
+
+func TestSyncTargets(t *testing.T) {
+	a := newApp(t)
+	for i, email := range []string{"friend@example.com", "other@example.com", "stranger@example.com"} {
+		u, _ := a.store.SaveLogin(t.Context(), email, email, "r")
+		a.store.SetCalendarID(t.Context(), u.ID, "c")
+		if i == 1 {
+			a.store.db.Exec("UPDATE users SET sync_status = 'disconnected' WHERE id = ?", u.ID)
+		}
+	}
+	ids, err := a.store.SyncTargets(t.Context(), a.config.Allowed)
+	check(t, err == nil && slices.Equal(ids, []int64{1}), "only invited and connected users should be synced")
+}
+
+func TestNextSync(t *testing.T) {
+	at := time.Date(2027, 1, 1, 20, 15, 0, 0, jst)
+	check(t, nextSync(at).Equal(at.Add(15*time.Minute)) && nextSync(at.Add(-time.Second)).Equal(at), "should run at 0, 15, 30 and 45")
+}
+
+// 実際に子プロセスを起動し、引数と環境変数の渡し方を確かめる
+func TestRunnerCommand(t *testing.T) {
+	a := newApp(t)
+	a.config.DatabasePath = "/tmp/x.db"
+	a.config.RunnerDir = t.TempDir()
+	a.config.RunnerCommand = []string{"sh", "-c", `test "$1 $2" = "3 5" && test "$DATABASE_PATH" = /tmp/x.db`, "sh"}
+	check(t, a.server.runner.command(t.Context(), []int64{3, 5}) == nil, "the command should receive the user IDs")
+	check(t, a.server.runner.command(t.Context(), []int64{1}) != nil, "a failure should be reported")
+}

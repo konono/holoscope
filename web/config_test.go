@@ -12,6 +12,7 @@ func TestLoadConfig(t *testing.T) {
 	t.Setenv("ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	t.Setenv("ALLOWED_EMAILS", " A@example.com , ")
 	t.Setenv("BASE_URL", "")
+	t.Setenv("YOUTUBE_API_KEY", "key")
 	c, err := LoadConfig()
 	if err != nil {
 		t.Fatal(err)

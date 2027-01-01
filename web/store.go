@@ -42,6 +42,24 @@ var migrations = []string{
 		channel_id TEXT NOT NULL,
 		PRIMARY KEY (user_id, channel_id)
 	) STRICT, WITHOUT ROWID;`,
+	`ALTER TABLE users ADD COLUMN sync_status TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN synced_at INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN quiet INTEGER NOT NULL DEFAULT 1;
+	CREATE TABLE streams (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		video_id TEXT NOT NULL,
+		title TEXT NOT NULL,
+		start_at INTEGER NOT NULL,
+		live INTEGER NOT NULL,
+		PRIMARY KEY (user_id, video_id)
+	) STRICT, WITHOUT ROWID;
+	CREATE TABLE soon_sent (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		video_id TEXT NOT NULL,
+		start_at INTEGER NOT NULL,
+		PRIMARY KEY (user_id, video_id, start_at)
+	) STRICT, WITHOUT ROWID;
+	CREATE TABLE runner_state (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;`,
 }
 
 type User struct {
@@ -140,14 +158,28 @@ func (s *Store) RefreshToken(ctx context.Context, u *User) (string, error) {
 	return string(token), err
 }
 
+// CalendarID は、未作成か、利用者が削除していれば空を返す
 func (s *Store) CalendarID(ctx context.Context, userID int64) (id string, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT calendar_id FROM users WHERE id = ?", userID).Scan(&id)
+	err = s.db.QueryRowContext(ctx, "SELECT iif(sync_status = ?, '', calendar_id) FROM users WHERE id = ?",
+		syncCalendarMissing, userID).Scan(&id)
 	return id, err
 }
 
 func (s *Store) SetCalendarID(ctx context.Context, userID int64, calendarID string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE users SET calendar_id = ? WHERE id = ?", calendarID, userID)
-	return err
+	// 新しいカレンダーには予定がないため、以前の同期の結果を消す
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE users SET calendar_id = ?, sync_status = '', synced_at = 0, quiet = 1 WHERE id = ?", calendarID, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM streams WHERE user_id = ?", userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteUser(ctx context.Context, userID int64) error {

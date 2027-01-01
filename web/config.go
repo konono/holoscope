@@ -6,15 +6,19 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
 // Config はすべて環境変数から読む。コンテナの実行環境を問わず同じ方法で設定できるようにする
 type Config struct {
-	BaseURL       *url.URL
-	Listen        string
-	DatabasePath  string
-	MembersFile   string
+	BaseURL      *url.URL
+	Listen       string
+	DatabasePath string
+	MembersFile  string
+	// RunnerCommand は、RunnerDir で実行する web_runner の起動コマンド
+	RunnerCommand []string
+	RunnerDir     string
 	ClientID      string
 	ClientSecret  string
 	EncryptionKey []byte
@@ -40,11 +44,13 @@ func LoadConfig() (*Config, error) {
 	}
 
 	c := &Config{
-		Listen:       optional("LISTEN", "127.0.0.1:8080"),
-		DatabasePath: optional("DATABASE_PATH", "data/hololine.db"),
-		MembersFile:  optional("MEMBERS_FILE", "../holoscope/members.toml"),
-		ClientID:     required("GOOGLE_CLIENT_ID"),
-		ClientSecret: required("GOOGLE_CLIENT_SECRET"),
+		Listen:        optional("LISTEN", "127.0.0.1:8080"),
+		DatabasePath:  optional("DATABASE_PATH", "data/hololine.db"),
+		MembersFile:   optional("MEMBERS_FILE", "../holoscope/members.toml"),
+		RunnerCommand: strings.Fields(optional("RUNNER_COMMAND", "uv run --quiet python -m web_runner")),
+		RunnerDir:     optional("RUNNER_DIR", ".."),
+		ClientID:      required("GOOGLE_CLIENT_ID"),
+		ClientSecret:  required("GOOGLE_CLIENT_SECRET"),
 	}
 
 	var err error
@@ -58,6 +64,15 @@ func LoadConfig() (*Config, error) {
 			errs = append(errs, errors.New("ENCRYPTION_KEY must be 32 bytes encoded in base64"))
 		}
 	}
+	// web_runner は別のフォルダで動くため、絶対パスで渡す
+	if c.DatabasePath, err = filepath.Abs(c.DatabasePath); err != nil {
+		errs = append(errs, err)
+	}
+	if len(c.RunnerCommand) == 0 {
+		errs = append(errs, errors.New("RUNNER_COMMAND is empty"))
+	}
+	// 使うのは web_runner だけだが、設定漏れに起動時に気づけるよう確認する
+	required("YOUTUBE_API_KEY")
 	c.AllowedEmails, c.AllowAll = parseAllowedEmails(required("ALLOWED_EMAILS"))
 	return c, errors.Join(errs...)
 }

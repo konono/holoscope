@@ -20,15 +20,48 @@
 <section>
   <h2>カレンダー</h2>
   {{if .Reconnect}}
-  <p class="alert" role="alert">Googleとの連携が切れています。もう一度接続してください。</p>
+  <p class="alert" role="alert">Googleとの連携が切れているため、更新を止めています。もう一度接続してください。</p>
   <p><a class="button" href="/login?consent=1">Googleに再接続</a></p>
-  {{else if .User.CalendarID}}
-  <p>Googleカレンダーに「ホロライブ配信予定」を作成しました。</p>
-  <p><a class="button secondary" href="https://calendar.google.com/calendar/" rel="noreferrer">Googleカレンダーを開く</a></p>
-  {{else}}
+  {{else if not .User.CalendarID}}
   <p>配信予定を入れるカレンダーが、まだ作成されていません。</p>
   <form method="post" action="/calendar"><button class="button">カレンダーを作成</button></form>
+  {{else if and (eq .Sync.Status "calendar_missing") (not .Sync.Busy)}}
+  <p class="alert" role="alert">「ホロライブ配信予定」カレンダーが見つからないため、更新を止めています。Googleカレンダーで削除された可能性があります。</p>
+  <form method="post" action="/calendar"><button class="button">新しいカレンダーを作成</button></form>
+  {{else}}
+  {{if .Sync.Busy}}
+  <p role="status">同期しています。終わると、この画面に結果が出ます。</p>
+  {{else if not .Sync.Status}}
+  <p>{{if .Settings.Favorites}}まだ同期していません。{{else}}推しを選ぶと、すぐに同期が始まります。{{end}}</p>
+  {{else if eq .Sync.Status "ok"}}
+  <p>{{.Sync.Last}} に同期しました。</p>
+  {{else if eq .Sync.Status "partial"}}
+  <p class="alert" role="alert">{{.Sync.Last}} に同期しましたが、一部の配信を反映できませんでした。次の同期でもう一度試します。</p>
+  {{else}}
+  <p class="alert" role="alert">{{.Sync.Last}} の同期に失敗しました。次の同期でもう一度試します。</p>
+  {{end}}
+  {{if and .Settings.Favorites (not .Sync.Busy)}}
+  <p class="note">15分ごとに自動で同期します。次は {{.Sync.Next}} ごろです。</p>
+  {{end}}
+  <div class="actions">
+    {{if and .Settings.Favorites (not .Sync.Busy)}}<form method="post" action="/sync"><button class="button">今すぐ同期</button></form>{{end}}
+    <a class="button secondary" href="https://calendar.google.com/calendar/" rel="noreferrer">Googleカレンダーを開く</a>
+  </div>
   {{end}}
 </section>
+{{if and .Settings.Favorites .Sync.Status (not .Reconnect)}}
+<section>
+  <h2>これからの配信</h2>
+  {{if .Sync.Streams}}
+  <ul class="streams">
+    {{range .Sync.Streams}}<li><span>{{if .Live}}配信中{{else}}{{.Start}}{{end}}</span> <a href="https://www.youtube.com/watch?v={{.VideoID}}" rel="noreferrer">{{.Title}}</a></li>
+    {{end}}
+  </ul>
+  {{with .Sync.More}}<p class="note">ほか{{.}}件は、カレンダーで確認できます。</p>{{end}}
+  {{else}}
+  <p>今のところ、選んだ推しの配信予定はありません。</p>
+  {{end}}
+</section>
+{{end}}
 <p class="note"><a href="/account/delete">退会する</a></p>
 {{template "footer" .}}

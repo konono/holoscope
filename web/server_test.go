@@ -180,7 +180,7 @@ func newApp(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(a.config, a.store, NewGoogle(a.config, endpoints), box, members)
+	s := NewServer(a.config, a.store, NewGoogle(a.config, endpoints), box, NewRunner(a.config, a.store), members)
 	a.server = s
 	a.Config.Handler = s.Handler()
 	a.Start()
@@ -266,7 +266,7 @@ func TestLoginCreatesOneCalendar(t *testing.T) {
 	resp, _ = b.do("GET", b.authorize(resp.Header.Get("Location")), nil)
 	check(t, resp.StatusCode == 303 && resp.Header.Get("Location") == "/", "login should lead to the home page")
 	_, body := b.do("GET", "/", nil)
-	check(t, strings.Contains(body, "Friend@example.com") && strings.Contains(body, "作成しました"), "home page: "+body)
+	check(t, strings.Contains(body, "Friend@example.com") && strings.Contains(body, "推しを選ぶと、すぐに"), "home page: "+body)
 
 	b.login()
 	a.browser().login()
