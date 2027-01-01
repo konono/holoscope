@@ -23,7 +23,7 @@ import httplib2
 sys.path[:0] = [str(pathlib.Path(__file__).parent), str(pathlib.Path(__file__).parent.parent)]
 
 import arrow  # noqa: E402
-from test_web_runner import MEMBERS, FakeYoutube, World, video  # noqa: E402
+from test_web_runner import GONE, MEMBERS, FakeYoutube, World, video  # noqa: E402
 
 from web_runner import __main__ as runner  # noqa: E402
 from web_runner import sync  # noqa: E402
@@ -74,7 +74,8 @@ def main():
     args = parser.parse_args()
     logging.disable(logging.CRITICAL)
     random.seed(1)
-    channels = list(MEMBERS.values())
+    # チャンネルがなくなったメンバーの配信は登録されないため、除いておく
+    channels = [c for c in MEMBERS.values() if c != GONE]
     now = arrow.utcnow().floor('second')
     videos = [video(f'video{n:06d}', random.choice(channels), now.shift(minutes=random.randint(60, 4000)))
               for n in range(190)]
