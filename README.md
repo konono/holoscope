@@ -61,6 +61,17 @@ mise run web-test   # テスト
 mise run web-css    # 画面のスタイルを作り直す
 ```
 
+#### 手元のアプリを https://holosco.pe で試す (macOS)
+
+公開した後と同じアドレスで、Google からの戻り先や HTTPS 専用の Cookie も含めて確かめられます。
+
+1. OAuth クライアントのリダイレクト URI に `https://holosco.pe/auth/callback` を追加する
+2. `mise run web` を止めて、`mise run web-https` を実行する (Google Chrome と Rust が必要。止めるには Ctrl+C)
+
+専用の Chrome のウィンドウが開き、その中だけで `holosco.pe` が手元のアプリにつながります。Mac の設定や、ふだんの Chrome には影響しません。データは `mise run web` と同じものを使います。作ったものは `web/data/https/` にあり、やめる時はフォルダごと消します。ほかに残るのは、最初のビルドで使った Rust のライブラリの控え (`~/.cargo`) だけです。
+
+HTTPS の中継には、[sptth](https://github.com/Jxck/sptth) に、リダイレクトをそのままブラウザーへ返す修正 (`web/https/redirect.patch`) を当てて使います。
+
 #### サーバーで動かす
 
 Web と `web_runner/` を1つのコンテナで動かします。設定と秘密情報は環境変数 (`deploy_scripts/web/holoscope.env.example`)、データはボリューム `/data` だけです。

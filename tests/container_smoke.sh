@@ -19,7 +19,8 @@ for _ in $(seq 30); do
 done
 $engine exec "$name" holoscope health
 url=http://$($engine port "$name" 8080/tcp | head -1)
-curl -fsS "$url/policy" | grep -q プライバシーポリシー
+# grep -q は読み終える前に閉じるため、curl が失敗することがある
+curl -fsS "$url/policy" | grep プライバシーポリシー >/dev/null
 # shellcheck disable=SC2016 # コンテナの中で展開する
 $engine exec "$name" sh -c 'test "$(id -u)" = 10001 && ls /data/backups/*.db && ! touch /app/x 2>/dev/null'
 $engine exec "$name" /app/.venv/bin/python -m web_runner --resend

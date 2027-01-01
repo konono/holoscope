@@ -77,6 +77,11 @@ set +a
 exec go run .
 """
 
+[tasks.web-https]
+description = "Try the web app as https://holosco.pe in a separate Chrome window (macOS)"
+raw = true
+run = "web/https/https.sh"
+
 [tasks.web-css]
 description = "Build web/static/style.css with Tailwind CSS"
 dir = "web"
