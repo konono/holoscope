@@ -1,0 +1,29 @@
+{{define "discord-sample"}}<figure class="message">
+  <span class="message-icon" aria-hidden="true">{{template "help-icon" "remind"}}</span>
+  <div><p><b>【通知】配信が開始されました</b></p>
+  <p>タイトル: 推しのチャンネル: 新年の歌枠<br>チャンネル: 推しのチャンネル<br>開始時刻: 2027/01/02 20:00:00<br>配信URL: <span class="text-primary">https://www.youtube.com/…</span></p></div>
+  <figcaption class="sr-only">Discordに届くメッセージの例</figcaption>
+</figure>{{end}}
+{{define "discord-steps"}}<ol class="steps">
+  <li><b>送り先のサーバーを用意する</b>
+    <p>サーバーは、Discordの中の部屋のようなものです。自分だけのサーバーを、無料で作れます。</p>
+    <details><summary>サーバーの作り方</summary>
+      <p>パソコンで<a class="link" href="https://discord.com/app" target="_blank" rel="noreferrer">Discord</a>を開き、順に押します。</p>
+      <ol class="path"><li>左端の「＋」</li><li>オリジナルの作成</li><li>自分と友達のため</li><li>名前を決めて「新規作成」</li></ol>
+    </details>
+    <p class="hint">友だちのサーバーに送りたい時は、そのサーバーの管理者に、次の手順でコピーしたURLをもらいます。</p>
+  </li>
+  <li><b>送り先のURLをコピーする</b>
+    <p>holoscopeがメッセージを届けるための、宛先です。Discordでは「ウェブフックURL」と呼びます。</p>
+    <ol class="path"><li>左上のサーバー名</li><li>サーバー設定</li><li>連携サービス</li><li>ウェブフックを作成</li><li>できたウェブフックを開き、送り先のチャンネルを選ぶ</li><li>ウェブフックURLをコピー</li></ol>
+    <p class="hint">変更を保存するか聞かれたら、保存します。</p>
+  </li>
+  <li><b>ここに貼り付ける</b>
+    <form method="post" action="/notifications/webhook">
+      <label class="label sr-only" for="webhook">コピーしたURL</label>
+      <input class="input" type="url" id="webhook" name="webhook" required autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" aria-describedby="webhook-help">
+      <p class="hint mt-2 mb-4" id="webhook-help">このURLを知っている人は、誰でもそのチャンネルに投稿できます。ほかの人には見せないでください。</p>
+      <button class="btn btn-primary">登録する</button>
+    </form>
+  </li>
+</ol>{{end}}

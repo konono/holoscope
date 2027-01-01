@@ -21,7 +21,7 @@ type Settings struct {
 	Favorites  map[string]bool
 	Notify     Notify
 	HasWebhook bool
-	// WebhookFailed は、通知先が Discord で削除されていれば true
+	// WebhookFailed は、送り先が Discord で削除されていれば true
 	WebhookFailed bool
 }
 
@@ -137,8 +137,8 @@ var notices = map[string]string{
 	"oshi":    "推しを保存しました。",
 	"later":   "推しを保存しました。カレンダーには、次の自動のカレンダー同期で入ります。",
 	"notify":  "通知の種類を保存しました。",
-	"webhook": "Discordの通知先を登録しました。「テスト通知を送る」で、届くか確かめてください。",
-	"removed": "Discordの通知先を解除しました。",
+	"webhook": "Discordの送り先を登録しました。「テスト通知を送る」で、届くか確かめてください。",
+	"removed": "Discordの送り先を解除しました。",
 	"test":    "テスト通知を送りました。Discordを確認してください。",
 }
 
@@ -205,7 +205,7 @@ func (s *Server) saveWebhook(c *echo.Context) error {
 	webhook, err := ParseWebhookURL(c.FormValue("webhook"))
 	if err != nil {
 		return s.renderSettings(c, http.StatusBadRequest, "notifications.html", "Discord通知",
-			"Discordでコピーした通知先のURLではないようです。https://discord.com/api/webhooks/ で始まるURLを貼り付けてください。")
+			"Discordでコピーした送り先のURLではないようです。https://discord.com/api/webhooks/ で始まるURLを貼り付けてください。")
 	}
 	if err := s.store.SaveWebhook(c.Request().Context(), c.Get("user").(*User), webhook); err != nil {
 		return err
@@ -227,7 +227,7 @@ func (s *Server) testWebhook(c *echo.Context) error {
 	}
 	webhook, err := s.store.Webhook(ctx, u)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fail(http.StatusBadRequest, "先に通知先を登録してください。")
+		return fail(http.StatusBadRequest, "先に送り先を登録してください。")
 	}
 	if err != nil {
 		return err

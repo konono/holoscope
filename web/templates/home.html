@@ -86,7 +86,7 @@
   {{end}}
   <section class="card card-content">
     <div class="mb-3 flex items-center justify-between gap-3"><h2>Discord通知</h2>{{if .Settings.WebhookFailed}}<span class="badge badge-destructive">停止中</span>{{else if .Settings.HasWebhook}}<span class="badge badge-success">利用中</span>{{else}}<span class="badge">未設定</span>{{end}}</div>
-    {{if .Settings.WebhookFailed}}<p class="mb-3 text-destructive" role="alert">Discordの通知先が使えなくなったため、通知を止めています。通知先をもう一度登録してください。</p>
+    {{if .Settings.WebhookFailed}}<p class="mb-3 text-destructive" role="alert">Discordの送り先が使えなくなったため、通知を止めています。送り先をもう一度登録してください。</p>
     {{else if not .Settings.HasWebhook}}<p class="mb-3 text-muted-foreground">使わなくても、カレンダーには予定が入ります。</p>{{end}}
     <a class="link text-sm" href="/notifications">通知を設定</a>
   </section>

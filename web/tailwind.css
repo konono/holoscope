@@ -125,8 +125,63 @@
   .wants b { @apply font-medium text-primary; }
   .wants span { @apply text-sm text-muted-foreground; }
 
-  .toc.toc { @apply mt-3 mb-0 list-none space-y-0 pl-0; }
-  .toc a { @apply flex min-h-11 items-center border-t px-6 font-medium no-underline hover:bg-accent; }
+  /* 使い方。選んだ質問の答えだけを出す。URL の #phone などで決まるので、ほかのページからも直接開ける */
+  .guide { @apply grid items-start gap-6 md:grid-cols-[16rem_1fr] md:gap-8; }
+  .asks { @apply grid grid-cols-2 gap-2 md:sticky md:top-24 md:grid-cols-1; }
+  .asks li:first-child { @apply col-span-2 md:col-span-1; }
+  .asks span { word-break: auto-phrase; }
+  .asks a { @apply flex h-full min-h-14 items-center gap-3 rounded-lg border bg-card px-3 py-2 text-sm leading-snug font-medium shadow-xs transition-colors hover:bg-accent md:px-4 md:text-base; }
+  .asks svg { @apply size-6 shrink-0 text-primary; }
+  .guide:not(:has(.answer:not(#calendar):target)) [href="#calendar"],
+  .guide:has(#phone:target) [href="#phone"],
+  .guide:has(#remind:target) [href="#remind"],
+  .guide:has(#missing:target) [href="#missing"],
+  .guide:has(#stop:target) [href="#stop"] { @apply border-primary bg-primary-soft text-primary; }
+  /* :has() がない古いブラウザでは、全部の答えを並べる */
+  @supports selector(:has(a)) {
+    .answer:not(:target, #calendar), .guide:has(.answer:not(#calendar):target) #calendar { @apply hidden; }
+  }
+  .answer { @apply mb-6 scroll-mt-4 rounded-xl border bg-card p-5 shadow-sm sm:p-8 md:scroll-mt-44; word-break: auto-phrase; }
+  .answer h2 { @apply mb-3 text-xl text-balance sm:text-2xl; }
+  .answer h3 { @apply mb-3 font-semibold; }
+  .answer p { @apply mb-4 last:mb-0; }
+  .answer > h3 { @apply mt-8; }
+  .answer > details { @apply mt-6 border-t pt-4; }
+  .answer summary, .more summary { @apply w-fit py-1 font-medium text-primary; }
+  .answer details p { @apply mt-3 mb-2; }
+  .answer details li { @apply py-1.5; }
+  .choices { @apply mt-6 grid gap-8 border-t pt-6 lg:grid-cols-2 lg:gap-0; }
+  .choices > div + div { @apply border-t pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8; }
+  .choices > div:first-child { @apply lg:pr-8; }
+  .choice { @apply text-lg font-semibold text-primary; }
+  .sure { @apply mb-5 space-y-2; }
+  .sure li { @apply flex gap-2.5; }
+  .steps { @apply mb-4 space-y-3 last:mb-0; counter-reset: step; }
+  .steps > li { @apply relative min-h-7 pl-10 before:absolute before:left-0 before:flex before:size-7 before:items-center before:justify-center before:rounded-full before:bg-primary-soft before:text-sm before:font-semibold before:text-primary; counter-increment: step; }
+  .steps > li::before { content: counter(step); }
+  .steps > li > b:first-child { @apply block font-semibold; }
+  /* 設定画面で、上から順に開くもの。実際の設定画面の行に似せる */
+  .path { @apply mb-4 divide-y divide-border overflow-hidden rounded-lg bg-muted text-sm font-medium; }
+  .path li { @apply flex min-h-10 items-center justify-between px-4 py-2 after:text-lg after:leading-none after:text-muted-foreground; }
+  .path li::after { content: "›" / ""; }
+  .more .steps { @apply space-y-8; }
+  .more .steps > li > :not(b, :last-child) { @apply mb-3; }
+  .more details .path { @apply mt-2; }
+  /* Discord に届くメッセージの見本 */
+  .message { @apply mb-4 flex gap-3 rounded-lg border bg-muted p-4 text-sm wrap-anywhere; }
+  .message-icon { @apply flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground; }
+  .message-icon svg { @apply size-5; }
+  .answer .message p { @apply mb-0; }
+  .sample { @apply grid items-center gap-6 lg:grid-cols-[1fr_1.1fr]; }
+  .sample-event { @apply mb-0 flex flex-col gap-1 rounded-md border-l-4 border-primary bg-primary-soft px-4 py-4 text-primary; }
+  .sample ul { @apply space-y-3 text-sm text-muted-foreground; }
+  .sample li b { @apply block text-base font-semibold text-foreground; }
+  .sample-check { @apply flex items-center gap-3 rounded-md border border-primary bg-primary-soft px-4 py-3 font-medium text-primary; }
+  .sample-check svg { @apply size-5 shrink-0; }
+  .stops { @apply mt-5 divide-y divide-border; }
+  .stops li { @apply flex flex-col items-start gap-3 py-5 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-8; }
+  .stops h3 { @apply mb-1; }
+  .stops p { @apply text-muted-foreground; }
 
   .members { @apply grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5; }
   .members label { @apply flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border bg-card px-3 py-2 text-sm leading-snug font-medium wrap-anywhere shadow-xs transition-colors hover:bg-accent; }
@@ -163,8 +218,6 @@
   .table-wrap th { @apply h-10 px-3 font-medium text-muted-foreground first:pl-6 last:pr-6; }
   .table-wrap td { @apply border-t px-3 py-2.5 tabular-nums first:pl-6 last:pr-6; }
   .table-wrap tbody th { @apply h-auto border-t py-2.5; }
-  .compare table { @apply whitespace-normal; }
-  .compare :is(th, td) { @apply px-2 first:pl-4 last:pr-4 sm:px-3 sm:first:pl-6; }
   .table-wrap tbody tr { @apply transition-colors hover:bg-muted/50; }
 
   .prose { @apply mx-auto max-w-2xl; }
