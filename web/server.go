@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,7 +76,8 @@ type page struct {
 
 func (s *Server) Handler() http.Handler {
 	e := echo.New()
-	e.Renderer = renderer{template.Must(template.ParseFS(templateFiles, "templates/*.html"))}
+	e.Renderer = renderer{template.Must(template.New("").Funcs(template.FuncMap{"announcement": s.announcement}).
+		ParseFS(templateFiles, "templates/*.html"))}
 	e.HTTPErrorHandler = s.handleError
 
 	csrf := http.NewCrossOriginProtection()
@@ -108,7 +110,39 @@ func (s *Server) Handler() http.Handler {
 	member.POST("/notifications/test", s.testWebhook)
 	member.GET("/account/delete", s.confirmDelete)
 	member.POST("/account/delete", s.deleteAccount)
+
+	admin := e.Group("/admin", s.requireUser, s.requireAdmin)
+	admin.GET("", s.adminHome)
+	admin.POST("/announcement", s.adminAnnounce)
+	admin.POST("/backup", s.adminBackup)
+	admin.POST("/alert", s.adminTestAlert)
+	admin.GET("/users", s.adminUsers)
+	admin.GET("/users/:id", s.adminUser)
+	admin.POST("/users/:id/sync", s.adminSync)
+	admin.POST("/users/:id/block", s.adminBlock)
+	admin.POST("/users/:id/unblock", s.adminUnblock)
+	admin.POST("/users/:id/delete", s.adminDelete)
+	admin.GET("/invites", s.adminInvites)
+	admin.POST("/invites", s.adminInvite)
+	admin.POST("/invites/remove", s.adminUninvite)
 	return e
+}
+
+// announcement は、全ページの上に出すお知らせを返す。読めなくても、ページは表示する
+func (s *Server) announcement() string {
+	text, err := s.store.Announcement(context.Background())
+	if err != nil {
+		slog.Error("could not read the announcement", "error", err)
+	}
+	return text
+}
+
+// allowed は、設定か画面で招待された人なら true を返す
+func (s *Server) allowed(ctx context.Context, email string) (bool, error) {
+	if s.config.Allowed(email) {
+		return true, nil
+	}
+	return s.store.Invited(ctx, email)
 }
 
 func (s *Server) health(c *echo.Context) error {
@@ -205,7 +239,14 @@ func (s *Server) callback(c *echo.Context) error {
 		slog.Warn("login failed", "error", err)
 		return s.message(c, http.StatusBadGateway, "Googleでのログインに失敗しました。もう一度お試しください。")
 	}
-	if !s.config.Allowed(id.Email) {
+	if blocked, err := s.store.Blocked(ctx, id.Sub); err != nil {
+		return err
+	} else if blocked {
+		return s.message(c, http.StatusForbidden, "このアカウントの利用は停止されています。退会や再開を希望する場合は、プライバシーポリシーにある問い合わせ先に連絡してください。")
+	}
+	if allowed, err := s.allowed(ctx, id.Email); err != nil {
+		return err
+	} else if !allowed {
 		// 使わない許可を Google 側に残さない
 		if err := s.google.Revoke(ctx, id.AccessToken); err != nil {
 			slog.Warn("could not revoke an uninvited login", "error", err)
@@ -301,31 +342,36 @@ func (s *Server) confirmDelete(c *echo.Context) error {
 	return c.Render(http.StatusOK, "delete.html", page{Title: "退会", User: c.Get("user").(*User)})
 }
 
-func (s *Server) deleteAccount(c *echo.Context) error {
-	ctx, u := c.Request().Context(), c.Get("user").(*User)
+// removeUser は、Google との連携を解除して利用者を削除する。
+// 連携がすでに切れていてカレンダーを削除できなかった場合は、left が true になる
+func (s *Server) removeUser(ctx context.Context, u *User, deleteCalendar bool) (left bool, err error) {
 	refreshToken, err := s.store.RefreshToken(ctx, u)
 	if err != nil {
-		return err
+		return false, err
 	}
-	retry := func(err error) error {
+	if deleteCalendar && u.CalendarID != "" {
+		err := s.google.DeleteCalendar(ctx, refreshToken, u.CalendarID)
+		if left = errors.Is(err, errDisconnected); err != nil && !left {
+			return false, err
+		}
+	}
+	if err := s.google.Revoke(ctx, refreshToken); err != nil {
+		return false, err
+	}
+	return left, s.store.DeleteUser(context.WithoutCancel(ctx), u.ID)
+}
+
+func (s *Server) deleteAccount(c *echo.Context) error {
+	u := c.Get("user").(*User)
+	left, err := s.removeUser(c.Request().Context(), u, c.FormValue("calendar") == "delete")
+	if err != nil {
 		slog.Error("could not delete an account", "user", u.ID, "error", err)
 		return c.Render(http.StatusBadGateway, "delete.html", page{Title: "退会", User: u,
 			Message: "Googleに接続できず、退会を完了できませんでした。時間をおいてもう一度お試しください。"})
 	}
 	message := "退会しました。保存していた情報を削除し、Googleとの連携を解除しました。"
-	if c.FormValue("calendar") == "delete" && u.CalendarID != "" {
-		err := s.google.DeleteCalendar(ctx, refreshToken, u.CalendarID)
-		if errors.Is(err, errDisconnected) {
-			message = "退会しました。Googleとの連携がすでに切れていたため、カレンダーは削除できませんでした。Googleカレンダーから削除してください。"
-		} else if err != nil {
-			return retry(err)
-		}
-	}
-	if err := s.google.Revoke(ctx, refreshToken); err != nil {
-		return retry(err)
-	}
-	if err := s.store.DeleteUser(context.WithoutCancel(ctx), u.ID); err != nil {
-		return err
+	if left {
+		message = "退会しました。Googleとの連携がすでに切れていたため、カレンダーは削除できませんでした。Googleカレンダーから削除してください。"
 	}
 	s.setCookie(c, sessionCookie, "", -time.Second)
 	return s.message(c, http.StatusOK, message)
@@ -348,9 +394,13 @@ func (s *Server) currentUser(c *echo.Context) (*User, error) {
 		return nil, nil
 	}
 	u, err := s.store.SessionUser(c.Request().Context(), cookie.Value)
-	if err != nil || u == nil || !s.config.Allowed(u.Email) {
+	if err != nil || u == nil {
 		return nil, err
 	}
+	if allowed, err := s.allowed(c.Request().Context(), u.Email); err != nil || !allowed {
+		return nil, err
+	}
+	u.Admin = s.config.AdminEmails[strings.ToLower(u.Email)]
 	return u, nil
 }
 

@@ -1,0 +1,57 @@
+{{template "admin-header" .}}
+<section>
+  <h2>利用者</h2>
+  <dl class="stats">
+    <div><dt>登録者</dt><dd>{{.Counts.Total}}</dd></div>
+    <div><dt>7日以内の新規</dt><dd>{{.Counts.New}}</dd></div>
+    <div><dt>同期が正常</dt><dd>{{.Counts.OK}}</dd></div>
+    <div><dt>同期に問題あり</dt><dd>{{.Counts.Failing}}</dd></div>
+    <div><dt>Googleとの連携切れ</dt><dd>{{.Counts.Disconnected}}</dd></div>
+    <div><dt>カレンダーなし</dt><dd>{{.Counts.NoCalendar}}</dd></div>
+    <div><dt>停止中</dt><dd>{{.Counts.Blocked}}</dd></div>
+    <div><dt>Discord通知を利用</dt><dd>{{.Counts.Webhook}}</dd></div>
+  </dl>
+  {{if or .Counts.Failing .Counts.Disconnected}}<p><a href="/admin/users?filter=problem">問題のある利用者を見る</a></p>{{end}}
+</section>
+<section>
+  <h2>システム</h2>
+  <dl class="facts">
+    <dt>ホロジュール</dt><dd>{{if .System.HoloduleHealthy}}正常{{else}}<span class="alert">取得に問題あり</span>{{end}}</dd>
+    <dt>YouTubeの利用枠</dt><dd>今日 {{.System.QuotaUsed}} / {{.System.QuotaLimit}}</dd>
+    <dt>次の自動同期</dt><dd>{{.System.NextSync}}</dd>
+    <dt>最後のバックアップ</dt><dd>{{.System.LastBackup}}</dd>
+    <dt>データベース</dt><dd>{{.System.DatabaseSize}}</dd>
+    <dt>異常通知</dt><dd>{{if .System.Alerts}}設定済み{{else}}<span class="alert">未設定（ALERT_WEBHOOK_URL）</span>{{end}}</dd>
+    <dt>バージョン</dt><dd>{{.System.Version}}（{{.System.StartedAt}} に起動）</dd>
+  </dl>
+  <div class="actions">
+    <form method="post" action="/admin/backup"><button class="button secondary">今すぐバックアップ</button></form>
+    {{if .System.Alerts}}<form method="post" action="/admin/alert"><button class="button secondary">異常通知をテスト</button></form>{{end}}
+  </div>
+</section>
+<section>
+  <h2>最近の同期</h2>
+  {{if .Runs}}
+  <div class="scroll" tabindex="0" role="region" aria-label="最近の同期">
+  <table>
+    <thead><tr><th>開始</th><th>種類</th><th>人数</th><th>失敗</th><th>時間</th></tr></thead>
+    <tbody>{{range .Runs}}<tr><td>{{.StartedAt}}</td><td>{{.Kind}}</td><td>{{.Users}}</td><td>{{if .Crashed}}<span class="alert">異常終了</span>{{else if .Failed}}<span class="alert">{{.Failed}}</span>{{else}}0{{end}}</td><td>{{.Duration}}</td></tr>
+    {{end}}</tbody>
+  </table>
+  </div>
+  {{else}}<p>まだ記録がありません。</p>{{end}}
+</section>
+<section>
+  <h2>人気の推し</h2>
+  {{if .Popular}}<ol>{{range .Popular}}<li>{{.Name}}（{{.Users}}人）</li>{{end}}</ol>{{else}}<p>まだ選ばれていません。</p>{{end}}
+</section>
+<section>
+  <h2>お知らせ</h2>
+  <p class="note">メンテナンスの予定などを、ログイン前の画面も含む全ページの上に出します。空にして保存すると消えます。</p>
+  <form method="post" action="/admin/announcement">
+    <label for="text">本文（{{.AnnouncementMaxRunes}}文字まで）</label>
+    <textarea id="text" name="text" rows="3" maxlength="{{.AnnouncementMaxRunes}}">{{.CurrentAnnouncement}}</textarea>
+    <button class="button">保存する</button>
+  </form>
+</section>
+{{template "footer" .}}

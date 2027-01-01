@@ -89,7 +89,8 @@ def main():
         world.db.execute('COMMIT')
         google = FakeGoogle(args.delay, 0.005)
         env = {'DATABASE_PATH': str(world.path), 'ENCRYPTION_KEY': 'A' * 43 + '=', 'YOUTUBE_API_KEY': 'k',
-               'GOOGLE_CLIENT_ID': 'i', 'GOOGLE_CLIENT_SECRET': 's', 'SYNC_THREADS': str(args.threads)}
+               'GOOGLE_CLIENT_ID': 'i', 'GOOGLE_CLIENT_SECRET': 's', 'SYNC_THREADS': str(args.threads),
+               'ALLOWED_EMAILS': '*'}
 
         def post(*_, **__):
             time.sleep(google.delay / 2)

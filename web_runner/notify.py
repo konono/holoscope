@@ -26,10 +26,15 @@ def combine(messages):
     return combined
 
 
-def send(webhook_url, content, limiter):
-    """'sent'、'failed'、送り先が Discord で削除されていたら 'gone' を返す"""
+def send(webhook_url, content, limiter, active):
+    """'sent'、'failed'、送り先が Discord で削除されていたら 'gone' を返す
+
+    active は送信の直前に毎回呼ばれ、False なら送らずに 'stopped' を返す
+    """
     for attempt in range(RETRIES):
         limiter.wait()
+        if not active():
+            return 'stopped'
         try:
             # 配信タイトルに @everyone 等が含まれてもメンションさせない
             response = requests.post(

@@ -38,7 +38,7 @@ if [ ! -e "$settings/tunnel.env" ] && [ -e "$units/holoscope-tunnel.container" ]
   echo "Stopped the tunnel"
 fi
 
-podman build -t "$image:new" ../../..
+podman build --build-arg VERSION="$(git rev-parse --short HEAD)" -t "$image:new" ../../..
 id() { podman image inspect -f '{{.Id}}' "$1" 2>/dev/null || true; }
 # 同じ内容でもう一度実行しても、1つ前のイメージを失わないようにする
 if [ -n "$(id "$image:current")" ] && [ "$(id "$image:current")" != "$(id "$image:new")" ]; then

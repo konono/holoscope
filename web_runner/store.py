@@ -19,10 +19,25 @@ LEASE_SECONDS = 600
 SENDING_SECONDS = 150
 # 登録済みの予定の控えを使う期間。全員が同時に読み直さないよう、この範囲でばらつかせる
 EVENTS_TTL = (18 * 3600, 24 * 3600)
+# 利用を停止されておらず、設定か画面で招待されている人だけを選ぶ条件
+ACTIVE = ('NOT blocked AND (allowed(email) OR EXISTS'
+          ' (SELECT 1 FROM invites WHERE invites.email = users.email))')
 
 
 class LockLost(Exception):
     """同期中の印の期限が切れ、別のプロセスが同じ人の同期を始めた"""
+
+
+class Stopped(Exception):
+    """同期の途中で、利用の停止、招待の取り消し、削除のどれかがあった"""
+
+
+def allowed_by(env):
+    """設定で許可された人かを判定する関数を返す。web/config.go の Allowed と同じ判定"""
+    emails = {email.strip().lower() for email in env.get('ALLOWED_EMAILS', '').split(',')}
+    admins = {email.strip().lower() for email in env.get('ADMIN_EMAILS', '').split(',')}
+    allowed = (emails | admins) - {'', '*'}
+    return lambda email: '*' in emails or email.lower() in allowed
 
 
 def locked(method):
@@ -50,7 +65,7 @@ class User:
 
 
 class Store:
-    def __init__(self, path, encryption_key):
+    def __init__(self, path, encryption_key, allowed):
         # ファイルがない時に空の DB を作らない
         self.db = sqlite3.connect(f'file:{path}?mode=rw', uri=True, timeout=30, isolation_level=None,
                                   check_same_thread=False)
@@ -60,6 +75,7 @@ class Store:
         self.db.execute('PRAGMA synchronous = NORMAL')
         self.db.execute('PRAGMA foreign_keys = ON')
         self.db.row_factory = sqlite3.Row
+        self.db.create_function('allowed', 1, allowed)
         self.box = AESGCM(base64.b64decode(encryption_key))
 
     def _open(self, sealed, context):
@@ -94,7 +110,16 @@ class Store:
                         (int(time.time()) + LEASE_SECONDS, self.owner))
 
     @locked
+    def active(self, user_id):
+        """今も利用してよい人なら True を返す"""
+        row = self.db.execute(f'SELECT 1 FROM users WHERE id = ? AND {ACTIVE}', (user_id,)).fetchone()
+        return row is not None
+
+    @locked
     def check_lock(self, user_id):
+        """Google に送ってよいかを確かめる"""
+        if not self.active(user_id):
+            raise Stopped
         row = self.db.execute('SELECT locked_by FROM users WHERE id = ?', (user_id,)).fetchone()
         if not row or row['locked_by'] != self.owner:
             raise LockLost
@@ -110,7 +135,7 @@ class Store:
 
     @locked
     def user(self, user_id):
-        row = self.db.execute('SELECT * FROM users WHERE id = ?', (user_id,)).fetchone()
+        row = self.db.execute(f'SELECT * FROM users WHERE id = ? AND {ACTIVE}', (user_id,)).fetchone()
         if not row or not row['calendar_id']:
             return None
         sub = row['google_sub']
@@ -181,11 +206,12 @@ class Store:
         """送れなかった通知のうち、配信がまだ始まっていないものを、利用者ごとに返す"""
         now = int(time.time())
         unsent = {}
-        for row in self.db.execute("""
+        for row in self.db.execute(f"""
                 UPDATE soon_sent SET retry_at = ?, sent_by = ?
                 WHERE retry_at BETWEEN 1 AND ? AND start_at > ? AND user_id IN (
                     SELECT id FROM users
-                    WHERE notify_soon AND discord_webhook IS NOT NULL AND NOT webhook_failed)
+                    WHERE {ACTIVE} AND notify_soon
+                        AND discord_webhook IS NOT NULL AND NOT webhook_failed)
                 RETURNING user_id, video_id, start_at, text""",
                 (now + SENDING_SECONDS, self.owner, now, now)).fetchall():
             unsent.setdefault(row['user_id'], []).append(

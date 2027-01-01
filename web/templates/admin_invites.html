@@ -1,0 +1,29 @@
+{{template "admin-header" .}}
+{{if .OpenToAll}}<p class="alert" role="alert">ALLOWED_EMAILSが「*」なので、招待がなくても誰でも登録できます。</p>{{end}}
+<section>
+  <h2>招待する</h2>
+  <form method="post" action="/admin/invites">
+    <label for="email">Googleアカウントのメールアドレス</label>
+    <input type="email" id="email" name="email" required maxlength="254" autocomplete="off" spellcheck="false" aria-describedby="email-help">
+    <p class="note" id="email-help">メールは送りません。本人にこのサイトのURLを伝えてください。Google Cloudの公開ステータスが「テスト中」の間は、そちらのテストユーザーにも追加が必要です。</p>
+    <button class="button">招待する</button>
+  </form>
+</section>
+<section>
+  <h2>招待した人</h2>
+  {{if .Invites}}
+  <p class="note">取り消すと、その人はログインできなくなり、予定の更新も止まります。登録した情報は残ります。</p>
+  <ul class="rows">{{range .Invites}}
+    <li><span class="wrap">{{if .UserID}}<a href="/admin/users/{{.UserID}}">{{.Email}}</a>（登録済み）{{else}}{{.Email}}（未登録）{{end}}</span>
+      <form method="post" action="/admin/invites/remove"><input type="hidden" name="email" value="{{.Email}}"><button class="link" aria-label="{{.Email}} の招待を取り消す">取り消す</button></form></li>{{end}}
+  </ul>
+  {{else}}<p>まだいません。</p>{{end}}
+</section>
+{{if .FixedInvites}}
+<section>
+  <h2>サーバーの設定で許可している人</h2>
+  <ul>{{range .FixedInvites}}<li class="wrap">{{.}}</li>{{end}}</ul>
+  <p class="note">ALLOWED_EMAILSとADMIN_EMAILSに書かれた人です。変えるには、設定ファイルを直して再起動してください。</p>
+</section>
+{{end}}
+{{template "footer" .}}

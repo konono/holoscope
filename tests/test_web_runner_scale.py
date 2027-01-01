@@ -17,7 +17,7 @@ from test_web_runner import KEY, OKAYU, SUBARU, FakeCalendar, vid, video
 from web_runner import __main__ as runner
 from web_runner import notify, pace
 from web_runner.pace import Limiter
-from web_runner.store import LockLost, Store
+from web_runner.store import LockLost, Store, allowed_by
 
 
 def column(world, name, user_id=1):
@@ -230,7 +230,7 @@ def test_discord_errors(replies, result, calls):
     limiter = Limiter(1e9)
     with patch('requests.post', side_effect=replies) as post, patch.object(notify.time, 'sleep'), \
             patch.object(limiter, 'pause') as pause:
-        assert notify.send('https://discord.example/x', 'a', limiter) == result
+        assert notify.send('https://discord.example/x', 'a', limiter, lambda: True) == result
     assert post.call_count == calls and pause.called == any(
         getattr(r, 'status_code', 0) == 429 for r in replies)
 
@@ -327,6 +327,9 @@ def test_notices_being_sent_are_not_taken_by_another_process(world):
     first.renew()  # 送信の順番待ちが長引いても、期限は切れない
     assert world.db.execute('SELECT retry_at FROM soon_sent').fetchone()[0] > time.time() + 100
     world.db.execute('UPDATE soon_sent SET retry_at = 1')
+    world.db.execute('UPDATE users SET blocked = 1')
+    assert not second.claim_unsent()  # 利用を停止した人には送らない
+    world.db.execute('UPDATE users SET blocked = 0')
     assert second.claim_unsent() == {1: [('text', ('v', start))]} and not first.claim_unsent()
     first.finish_soon(1, [('v', start)], sent=False)  # 期限切れの後の記録は無視する
     assert not first.claim_unsent()
@@ -334,8 +337,8 @@ def test_notices_being_sent_are_not_taken_by_another_process(world):
     assert not first.claim_unsent()
 
 
-def open_store(world):
-    return Store(world.path, base64.b64encode(KEY))
+def open_store(world, allowed=lambda email: True):
+    return Store(world.path, base64.b64encode(KEY), allowed)
 
 
 def test_an_expired_lock_taken_by_another_process(world):
@@ -403,3 +406,95 @@ def test_two_processes_do_not_register_the_same_stream_twice(world):
     ids = [e['extendedProperties']['private']['video_id'] for e in events]
     assert sorted(ids) == [vid(n) for n in range(4)]
     assert world.status(1) == 'ok' and column(world, 'locked_until') == 0
+
+
+STOPS = {
+    'blocked': 'UPDATE users SET blocked = 1',
+    'uninvited': 'DELETE FROM invites',
+    'deleted': 'DELETE FROM users',
+}
+
+
+@pytest.fixture(params=STOPS)
+def invited(request, world):
+    """画面から招待した人の予定と、その利用を止める操作 (同期とは別の接続で行う)"""
+    calendar = world.add_user(1, OKAYU)
+    world.db.execute("UPDATE users SET email = 'Guest@example.com'")
+    world.db.execute("INSERT INTO invites VALUES ('guest@example.com', 0)")
+
+    def stop():
+        with sqlite3.connect(world.path) as db:
+            db.execute('PRAGMA foreign_keys = ON')
+            db.execute(STOPS[request.param])
+    return calendar, stop
+
+
+def test_a_waiting_sync_does_not_start_after_a_stop(world, invited):
+    calendar, stop = invited
+    world.videos = [video(vid(1), OKAYU, arrow.utcnow().shift(minutes=10))]
+    stop()
+    assert world.run(1) == [] and calendar.log == []
+
+
+def test_a_running_sync_stops_before_the_next_request(world, invited):
+    _, stop = invited
+    world.videos = [video(vid(n), OKAYU) for n in range(4)]
+    google, writes = FakeGoogle(0, 0), []
+    request = google.request
+
+    def stopping(uri, method='GET', **kwargs):
+        if method != 'GET':
+            writes.append(method)
+            stop()
+        return request(uri, method, **kwargs)
+    google.request = stopping
+    with patch.object(world, '_connect', google.connect):
+        assert world.run(1) == []
+    assert len(writes) == 1
+    assert world.db.execute("SELECT count(*) FROM users WHERE sync_status <> ''").fetchone()[0] == 0
+
+
+def leave_unsent(world, result):
+    """「もうすぐ開始」の通知を、送れなかった状態で残す"""
+    world.videos = [video(vid(1), OKAYU, arrow.utcnow().shift(minutes=10))]
+    world.run(1)  # 予定を登録しておく
+    with patch.object(runner, 'send', lambda *_: result):
+        world.run(1)
+    assert world.db.execute('SELECT retry_at FROM soon_sent').fetchall() == [(1,)]
+
+
+def stop_before_sending(stop):
+    """送信先を読み終えた後、送る直前に止める"""
+    return patch.object(runner, 'combine', side_effect=lambda messages: stop() or notify.combine(messages))
+
+
+def test_notices_are_not_sent_after_a_stop(world, invited):
+    _, stop = invited
+    world.videos = [video(vid(1), OKAYU)]
+    with stop_before_sending(stop) as stopped:
+        assert world.run(1) == []
+    assert stopped.call_count == 1
+
+
+def test_unsent_notices_are_not_resent_after_a_stop(world, invited):
+    _, stop = invited
+    leave_unsent(world, 'failed')
+    with stop_before_sending(stop) as stopped:
+        assert world.run() == []
+    assert stopped.call_count == 1
+    world.db.execute('UPDATE soon_sent SET retry_at = 1')
+    assert world.run() == [] and not open_store(world, lambda email: False).claim_unsent()
+
+
+def test_notices_are_resent_after_resuming(world):
+    world.add_user(1, OKAYU)
+    leave_unsent(world, 'stopped')
+    assert len(world.run()) == 1
+
+
+def test_allowed_emails_match_the_web_settings():
+    allowed = allowed_by({'ALLOWED_EMAILS': ' A@example.com , ', 'ADMIN_EMAILS': 'Boss@example.com'})
+    assert allowed('a@EXAMPLE.com') and allowed('boss@example.com')
+    assert not allowed('b@example.com') and not allowed('')
+    assert allowed_by({'ALLOWED_EMAILS': '*'})('b@example.com')
+    assert not allowed_by({'ADMIN_EMAILS': '*'})('b@example.com') and not allowed_by({})('b@example.com')

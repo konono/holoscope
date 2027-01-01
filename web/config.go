@@ -4,9 +4,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -26,7 +28,9 @@ type Config struct {
 	// AllowedEmails が空の場合は誰も登録できない。AllowAll なら誰でも登録できる
 	AllowedEmails map[string]bool
 	AllowAll      bool
-	BackupDir     string
+	// AdminEmails の人は、管理画面を使え、招待がなくても登録できる
+	AdminEmails map[string]bool
+	BackupDir   string
 	// AlertWebhook と ContactURL は任意
 	AlertWebhook string
 	ContactURL   string
@@ -91,7 +95,13 @@ func LoadConfig() (*Config, error) {
 	if n, err := strconv.Atoi(optional("SYNC_THREADS", "5")); err != nil || n < 1 || n > 64 {
 		errs = append(errs, errors.New("SYNC_THREADS must be a number from 1 to 64"))
 	}
-	c.AllowedEmails, c.AllowAll = parseAllowedEmails(required("ALLOWED_EMAILS"))
+	c.AdminEmails, _ = parseAllowedEmails(os.Getenv("ADMIN_EMAILS"))
+	allowed := os.Getenv("ALLOWED_EMAILS")
+	if len(c.AdminEmails) == 0 {
+		// 管理者がいなければ、画面から招待できない
+		allowed = required("ALLOWED_EMAILS")
+	}
+	c.AllowedEmails, c.AllowAll = parseAllowedEmails(allowed)
 	return c, errors.Join(errs...)
 }
 
@@ -121,7 +131,16 @@ func parseAllowedEmails(raw string) (emails map[string]bool, all bool) {
 }
 
 func (c *Config) Allowed(email string) bool {
-	return c.AllowAll || c.AllowedEmails[strings.ToLower(email)]
+	email = strings.ToLower(email)
+	return c.AllowAll || c.AllowedEmails[email] || c.AdminEmails[email]
+}
+
+// FixedEmails は、環境変数で許可している人を返す
+func (c *Config) FixedEmails() []string {
+	emails := map[string]bool{}
+	maps.Copy(emails, c.AllowedEmails)
+	maps.Copy(emails, c.AdminEmails)
+	return slices.Sorted(maps.Keys(emails))
 }
 
 func (c *Config) Secure() bool { return c.BaseURL.Scheme == "https" }
