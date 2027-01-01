@@ -2,23 +2,17 @@
 # -*- coding: utf-8 -*-
 
 import arrow
-import boto3
 import logging
-import os.path
 import socket
 import textwrap
 
 from .datamodel import GCalEvent
 from .token_manager import TokenManager
 
-from datetime import datetime
 from datetime import timedelta
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
-
-from icalendar import Calendar
-from icalendar import Event
 
 
 log = logging.getLogger(__name__)
@@ -224,55 +218,3 @@ class GoogleCalendarUtils:
                   if 'video_id' in item.get('extendedProperties', {}).get('private', {})]
         log.info(f'{len(events)} events found in the calendar.')
         return events
-
-
-class S3Utils:
-    def __init__(self, config):
-        self.s3 = boto3.client('s3',
-                               aws_access_key_id=config.aws.access_key_id,
-                               aws_secret_access_key=config.aws.secret_access_key)
-        self.s3_bucket = config.aws.s3_bucket
-
-    def _create_ics(self, live_event) -> str:
-        title = create_title(live_event)
-        start_dateTime, end_dateTime = create_event_dateTime(live_event, LINEFORMAT)
-        cal = Calendar()
-        cal.creator = 'Hololine'
-        cal.add('prodid', '-//Okayun Calendar//product//ja//')
-        cal.add('version', '2.0')
-        cal.add('calscale', 'GREGORIAN')
-        cal.add('method', 'REQUEST')
-
-        # イベント作成
-        event = Event()
-        event.add('summary', f'{title}')
-        event.add('dtstart', datetime.strptime(start_dateTime, '%Y/%m/%d %H:%M:%S'))
-        event.add('dtend', datetime.strptime(end_dateTime, '%Y/%m/%d %H:%M:%S'))
-        event.add('description', textwrap.dedent(f'''
-        タイトル: {title}
-        チャンネル: {live_event.channel_title}
-        配信URL: https://www.youtube.com/watch?v={live_event.id}
-        '''[1:-1]))
-        cal.add_component(event)
-
-        # icsファイル作成
-        path = f'/tmp/{live_event.id}.ics'
-        f = open(path, 'wb')
-        f.write(cal.to_ical())
-        f.close()
-        return path
-
-    def _ics_upload(self, path) -> str:
-        file_name = os.path.basename(path)
-        self.s3.upload_file(path, self.s3_bucket, file_name)
-        return file_name
-
-    def create_presigned_url(self, live_event) -> str:
-        path = self._create_ics(live_event)
-        bucket_key = self._ics_upload(path)
-        presigned_url = self.s3.generate_presigned_url(
-            ClientMethod='get_object',
-            Params={'Bucket': self.s3_bucket, 'Key': bucket_key},
-            ExpiresIn=86400,
-            HttpMethod='GET')
-        return presigned_url

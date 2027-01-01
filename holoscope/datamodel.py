@@ -158,7 +158,6 @@ class AwsConfiguration:
     kms_key_id: Optional[str] = None
     access_key_id: Optional[str] = None
     secret_access_key: Optional[str] = None
-    s3_bucket: Optional[str] = None
     dynamodb_table: Optional[str] = 'holoscope'
     dynamodb_hash_key_name: Optional[str] = 'hashKey'
 
