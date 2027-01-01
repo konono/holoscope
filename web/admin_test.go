@@ -37,7 +37,7 @@ func (a *app) admin() *browser {
 
 func TestAdminIsHiddenFromOthers(t *testing.T) {
 	a := newApp(t)
-	paths := [][2]string{{"GET", "/admin"}, {"GET", "/admin/users"}, {"GET", "/admin/users/1"}, {"GET", "/admin/invites"},
+	paths := [][2]string{{"GET", "/admin"}, {"GET", "/admin/users"}, {"GET", "/admin/users/1"}, {"GET", "/admin/invites"}, {"GET", "/admin/logs"},
 		{"POST", "/admin/announcement"}, {"POST", "/admin/backup"}, {"POST", "/admin/alert"}, {"POST", "/admin/users/1/sync"},
 		{"POST", "/admin/users/1/block"}, {"POST", "/admin/users/1/unblock"}, {"POST", "/admin/users/1/delete"},
 		{"POST", "/admin/invites"}, {"POST", "/admin/invites/remove"}}

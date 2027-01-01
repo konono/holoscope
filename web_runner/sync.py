@@ -215,7 +215,8 @@ def sync_user(user, members, source, store, connect, api_key, now, reread=False)
         messages = {**messages, **more}
 
     status = 'partial' if problem or calendar.failures else 'ok'
-    store.save_result(user, status, upcoming(events),
+    streams = home_streams(events, members)
+    store.save_result(user, status, streams + kept_streams(user, streams, source, store, now),
                       None if calendar.failures else calendar.items, reread=not calendar.reused)
     store.clear_quiet(user)
     return status, list(texts(user, store, messages)) if user.webhook_url else []
@@ -234,10 +235,22 @@ def texts(user, store, messages):
         yield text, (video_id, start_at) if kind == 'soon' else None
 
 
-def upcoming(events):
-    """画面に出す、配信中とこれからの配信を返す"""
+def kept_streams(user, streams, source, store, now):
+    """ホロジュールの一覧から消えても、最近の終わった配信は画面に残す"""
+    known = {stream[0] for stream in streams}
+    past = [s for s in store.past_streams(user.id, int(now.shift(days=-2).timestamp()))
+            if s[0] not in known and user.channel_ids & set(s[5].split())]
+    dropped = source.dropped([s[0] for s in past]) if past else ()
+    return [s for s in past if s[0] in dropped]
+
+
+def home_streams(events, members):
+    """画面に出す、終わった配信、配信中、これからの配信を、出演する推しと一緒に返す"""
     now = arrow.utcnow()
-    return [(e.id, f'{e.channel_title}: {e.title}', int(e.scheduled_start_time.timestamp()),
-             int(bool(e.actual_start_time)))
+    return [(e.id, e.title, int(e.scheduled_start_time.timestamp()),
+             int(bool(e.actual_start_time and not e.actual_end_time)), e.channel_id,
+             ' '.join(members[name] for name in e.collaborate or [e.actor]), e.channel_title,
+             int(bool(e.actual_end_time)),
+             int(e.actual_start_time.timestamp()) if e.actual_start_time else 0)
             for e in events
-            if not e.actual_end_time and (e.actual_start_time or e.scheduled_start_time > now)]
+            if e.actual_end_time or e.actual_start_time or e.scheduled_start_time > now]

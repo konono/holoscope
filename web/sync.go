@@ -1,9 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -27,25 +30,66 @@ const (
 var jst = time.FixedZone("JST", 9*60*60)
 
 type Stream struct {
-	VideoID, Title string
-	StartAt        time.Time
-	Live           bool
+	VideoID, Title, ChannelTitle string
+	StartAt                      time.Time
+	StartedAt                    time.Time // 実際に始まった時刻。分からなければゼロ値
+	Live                         bool
+	// Host は配信するチャンネル、Members は出演する推し。この項目ができる前の同期の結果では空になる
+	Host    Member
+	Members []Member
+}
+
+// Own は、推しが自分のチャンネルで配信するなら true
+func (s Stream) Own() bool { return len(s.Members) == 1 && s.Members[0].ChannelID == s.Host.ChannelID }
+
+type streamMark struct {
+	Label   string
+	Special bool // 見逃したくない、特別な配信
+	pattern *regexp.Regexp
+}
+
+var streamMarks = []streamMark{
+	{"記念", true, regexp.MustCompile(`(?i)周年|記念|生誕|誕生日|anniversary|birthday`)},
+	{"3D", true, regexp.MustCompile(`(?i)3D\s*(live|ライブ|お披露目|配信|showcase|debut)`)},
+	{"新衣装", true, regexp.MustCompile(`(?i)新衣装|new outfit|outfit reveal`)},
+	{"歌枠", false, regexp.MustCompile(`(?i)歌枠|うたわく|弾き語り|karaoke|singing stream|unarchived singing`)},
+	{"凸待ち", false, regexp.MustCompile(`凸待ち`)},
+	{"耐久", false, regexp.MustCompile(`(?i)耐久|endurance`)},
+	{"同時視聴", false, regexp.MustCompile(`(?i)同時視聴|watch[- ]?along`)},
+	{"参加型", false, regexp.MustCompile(`参加型`)},
+	{"メン限", false, regexp.MustCompile(`(?i)メン限|メンバー(シップ)?限定|members?[- ]only`)},
+}
+
+// Marks は、配信の種類をタイトルから見分ける。言い回しで見分けるので、取りこぼしや間違いもある
+func (s Stream) Marks() []streamMark {
+	var found []streamMark
+	for _, mark := range streamMarks {
+		if mark.pattern.MatchString(s.Title) {
+			found = append(found, mark)
+		}
+	}
+	return found
 }
 
 func (s Stream) Time() string { return s.StartAt.In(jst).Format("15:04") }
 
-// Channel と Name は、web_runner が「チャンネル名: タイトル」の形で保存したものを分ける。
-// 区切りが1つに決まらない時は、間違った所で分けないよう、全体を Name にする
-func (s Stream) Channel() string { channel, _ := s.split(); return channel }
-func (s Stream) Name() string    { _, name := s.split(); return name }
-
-func (s Stream) split() (channel, name string) {
-	if strings.Count(s.Title, ": ") != 1 {
-		return "", s.Title
+// LiveFor は、配信中なら、始まってからの長さを返す
+func (s Stream) LiveFor(now time.Time) string {
+	if !s.Live || s.StartedAt.IsZero() {
+		return ""
 	}
-	channel, name, _ = strings.Cut(s.Title, ": ")
-	return channel, name
+	minutes := int(now.Sub(s.StartedAt).Minutes())
+	switch {
+	case minutes < 1:
+		return "はじまったばかり"
+	case minutes < 60:
+		return fmt.Sprintf("配信開始から%d分", minutes)
+	}
+	return fmt.Sprintf("配信開始から%d時間%d分", minutes/60, minutes%60)
 }
+
+// Channel は、配信するチャンネルの名前を返す。一覧にあるメンバーなら、ほかの画面と同じ名前にする
+func (s Stream) Channel() string { return cmp.Or(s.Host.Name, s.ChannelTitle) }
 
 // streamDay は、ホームで同じ見出しの下に並べる配信
 type streamDay struct {
@@ -64,14 +108,30 @@ func dayLabel(at, now time.Time) string {
 		return "今日 " + label
 	case now.AddDate(0, 0, 1).Format(time.DateOnly):
 		return "明日 " + label
+	case now.AddDate(0, 0, -1).Format(time.DateOnly):
+		return "昨日 " + label
 	}
 	return label
 }
 
+// streamList は、ホームに出す配信。More は、出しきれなかった件数
+type streamList struct {
+	Streams []Stream
+	More    int
+}
+
+func (l *streamList) add(stream Stream) {
+	if len(l.Streams) < shownStreams {
+		l.Streams = append(l.Streams, stream)
+	} else {
+		l.More++
+	}
+}
+
 // Days は、配信中と日付ごとにまとめる。Streams は表示する順に並んでいる
-func (s SyncState) Days() []streamDay {
+func (l streamList) Days() []streamDay {
 	var days []streamDay
-	for _, stream := range s.Streams {
+	for _, stream := range l.Streams {
 		label := "配信中"
 		if !stream.Live {
 			label = dayLabel(stream.StartAt, time.Now())
@@ -90,9 +150,8 @@ type SyncState struct {
 	Status   string
 	SyncedAt time.Time
 	Busy     bool
-	Streams  []Stream
-	// More は、一覧に出しきれなかった配信の件数
-	More int
+	// Coming は配信中とこれからの配信、Past は昨日からの終わった配信
+	Coming, Past streamList
 }
 
 func (s SyncState) Last() string { return s.SyncedAt.In(jst).Format("1月2日 15:04") }
@@ -106,22 +165,36 @@ func (s *Store) SyncState(ctx context.Context, userID int64) (*SyncState, error)
 		return nil, err
 	}
 	v.SyncedAt = time.Unix(at, 0)
+	now := time.Now().In(jst)
+	yesterday := time.Date(now.Year(), now.Month(), now.Day()-1, 0, 0, 0, 0, jst)
+	// 終わった配信は実際に始まった時刻で新しい順、ほかは予定の順に並べる
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT video_id, title, start_at, live FROM streams WHERE user_id = ? ORDER BY live DESC, start_at, video_id`, userID)
+		SELECT video_id, title, iif(ended AND started_at > 0, started_at, start_at) AS at, live, host, members, channel, ended, started_at
+		FROM streams WHERE user_id = ? AND (NOT ended OR at >= ?)
+		ORDER BY live DESC, iif(ended, -at, at), video_id`, userID, yesterday.Unix())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var stream Stream
-		if err := rows.Scan(&stream.VideoID, &stream.Title, &at, &stream.Live); err != nil {
+		var members string
+		var ended bool
+		var started int64
+		if err := rows.Scan(&stream.VideoID, &stream.Title, &at, &stream.Live, &stream.Host.ChannelID, &members, &stream.ChannelTitle, &ended, &started); err != nil {
 			return nil, err
 		}
+		for _, id := range strings.Fields(members) {
+			stream.Members = append(stream.Members, Member{ChannelID: id})
+		}
 		stream.StartAt = time.Unix(at, 0)
-		if len(v.Streams) < shownStreams {
-			v.Streams = append(v.Streams, stream)
+		if started > 0 {
+			stream.StartedAt = time.Unix(started, 0)
+		}
+		if ended {
+			v.Past.add(stream)
 		} else {
-			v.More++
+			v.Coming.add(stream)
 		}
 	}
 	return v, rows.Err()
@@ -195,4 +268,9 @@ func (s *Server) syncNow(c *echo.Context) error {
 		}
 	}
 	return c.Redirect(http.StatusSeeOther, "/")
+}
+
+// tagURL は、X でタグの付いた投稿を新しい順に探す URL を返す
+func tagURL(tag string) string {
+	return "https://x.com/search?" + url.Values{"q": {tag}, "f": {"live"}}.Encode()
 }

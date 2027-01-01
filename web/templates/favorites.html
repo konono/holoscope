@@ -2,19 +2,19 @@
 <h1>推しを選ぶ</h1>
 <p class="mt-2 mb-6 max-w-2xl text-muted-foreground">保存すると、選んだ推しの配信がGoogleカレンダーに入ります。ほかのチャンネルでのコラボも、タイトルや概要欄に推しが載っていれば入ります。</p>
 <nav class="jump-bar" aria-label="期・ユニット"><ul class="jump">{{range .Groups}}<li><a href="#{{.ID}}">{{.Name}}</a></li>{{end}}</ul></nav>
-<form method="post" action="/favorites">
+<form method="post" action="/oshi">
   <div class="filter mb-10 max-w-sm" hidden><label class="label" for="filter">名前やファンネームで探す</label><input class="input" type="search" id="filter" autocomplete="off"></div>
   {{range .Groups}}<fieldset class="generation" id="{{.ID}}">
     <legend>{{.Name}}</legend>
     {{if ne .ID "official"}}<button class="box-oshi" type="button" data-box hidden>箱推しする</button>{{end}}
     <p class="generation-note">{{if .Alias}}<b>{{.Alias}}</b>{{end}}{{.Note}}</p>
     <div class="members">
-      {{range .Members}}<label data-search="{{.Search}}"><input type="checkbox" name="channel" value="{{.ChannelID}}"{{if index $.Settings.Favorites .ChannelID}} checked{{end}}><span>{{.Name}}{{if .Fans}}<small>{{.Fans}}</small>{{end}}</span></label>
+      {{range .Members}}<label data-member="{{.ChannelID}}" data-search="{{.Search}}"><input type="checkbox" name="channel" value="{{.ChannelID}}"{{if index $.Settings.Favorites .ChannelID}} checked{{end}}>{{with .Mark}}<span class="mark" aria-hidden="true">{{.}}</span>{{end}}<span>{{.Name}}{{if .Fans}}<small>{{.Fans}}</small>{{end}}{{with $.Near .ChannelID 14}}<small class="near"><span aria-hidden="true">{{.Icon}}</span> {{if .Days}}{{.Day}}{{else}}今日{{end}} {{.What}}</small>{{end}}</span></label>
       {{end}}
     </div>
   </fieldset>
   {{end}}
-  <p class="py-12 text-center text-muted-foreground" id="no-match" hidden>該当する名前がありません。</p>
+  <p class="py-12 text-center text-muted-foreground" id="no-match" hidden>見つかりませんでした。ファンネームや、ひらがなでも探せます。</p>
   <div class="sticky bottom-0 mt-6 flex items-center gap-3 border-t bg-background py-4">
     <button class="btn btn-primary">保存する</button><a class="btn btn-outline" href="/">やめる</a>
     <p class="ml-auto text-sm text-muted-foreground tabular-nums" id="count" role="status"></p>

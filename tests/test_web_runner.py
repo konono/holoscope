@@ -126,7 +126,8 @@ class World:
 
     def choose(self, user_id, *channels):
         self.db.execute('DELETE FROM favorites WHERE user_id = ?', (user_id,))
-        self.db.executemany('INSERT INTO favorites VALUES (?, ?)', [(user_id, c) for c in channels])
+        self.db.executemany('INSERT INTO favorites (user_id, channel_id) VALUES (?, ?)',
+                            [(user_id, c) for c in channels])
 
     def state(self, key):
         row = self.db.execute('SELECT value FROM runner_state WHERE key = ?', (key,)).fetchone()
@@ -290,8 +291,78 @@ def test_streams_are_saved_for_the_home_page(world):
                     video(vid(3), OKAYU, now.shift(hours=-5),
                           actualStartTime=now.shift(hours=-5).isoformat(), actualEndTime=now.isoformat())]
     world.run(1)
-    assert world.db.execute('SELECT video_id, live FROM streams ORDER BY video_id').fetchall() == [
-        (vid(1), 0), (vid(2), 1)]
+    rows = world.db.execute('SELECT video_id, live, ended, started_at FROM streams ORDER BY video_id')
+    assert rows.fetchall() == [
+        (vid(1), 0, 0, 0), (vid(2), 1, 0, now.int_timestamp),
+        (vid(3), 0, 1, now.shift(hours=-5).int_timestamp)]
+
+
+def test_past_streams_outlive_the_holodule(world):
+    now = arrow.utcnow().floor('second')
+    calendar = world.add_user(1, OKAYU)
+
+    def ended(video_id, **ago):
+        start = now.shift(**ago)
+        return video(video_id, OKAYU, start, actualStartTime=start.isoformat(),
+                     actualEndTime=start.shift(minutes=30).isoformat())
+
+    def shown():
+        return [r[0] for r in world.db.execute('SELECT video_id FROM streams ORDER BY video_id')]
+    world.videos = [ended(vid(1), hours=-1), ended(vid(2), hours=-2), ended(vid(3), days=-3),
+                    video(vid(4), SUBARU)]
+    world.run(1)
+    log = list(calendar.log)
+    del world.videos[1]  # 非公開か削除
+    with patch('holoscope.uploads.find_video_ids', return_value=[]):
+        for holodule in ([vid(4)], requests.ConnectionError()):
+            world.holodule = holodule
+            world.run(1)
+            assert shown() == [vid(1)] and calendar.log == log
+        world.choose(1, SUBARU)
+        world.run(1)
+        assert vid(1) not in shown()
+
+
+def test_streams_remember_who_appears(world):
+    world.add_user(1, OKAYU, KORONE)
+    later = arrow.utcnow().shift(hours=8).floor('second')
+    world.videos = [video(vid(1), OKAYU), video(vid(2), SUBARU, later, title=f'with {OKAYU} {KORONE}')]
+    world.run(1)
+    rows = world.db.execute('SELECT host, members, channel, title FROM streams ORDER BY video_id')
+    assert [(host, set(members.split()), *names) for host, members, *names in rows] == [
+        (OKAYU, {OKAYU}, f'Ch-{OKAYU[-3:]}', 'T'),
+        (SUBARU, {OKAYU, KORONE}, f'Ch-{SUBARU[-3:]}', f'with {OKAYU} {KORONE}')]
+
+
+def test_everyones_streams_are_kept_to_choose_again(world):
+    """推しでないメンバーの配信も残し、推しを変えた時に画面がすぐに選び直せるようにする"""
+    world.add_user(1, OKAYU)
+    now = arrow.utcnow().floor('second')
+    world.videos = [
+        video(vid(1), SUBARU, title=f'with {KORONE}'), video(vid(2), 'UCother', title=KORONE),
+        video(vid(3), 'UCother'), video(vid(4), OKAYU, now.shift(hours=-1)),
+        video(vid(5), OKAYU, now.shift(hours=-1), actualStartTime=now.isoformat()),
+        video(vid(6), OKAYU, actualStartTime=now.isoformat(), actualEndTime=now.isoformat())]
+    world.run(1)
+    catalog = world.state('catalog')
+    assert time.time() - catalog['fetched_at'] < 60
+    keys = ('id', 'host', 'mentions', 'live', 'ended')
+    assert [tuple(s[k] for k in keys) for s in catalog['streams']] == [
+        (vid(1), SUBARU, [KORONE], False, False), (vid(2), 'UCother', [KORONE], False, False),
+        (vid(4), OKAYU, [], False, False), (vid(5), OKAYU, [], True, False),
+        (vid(6), OKAYU, [], False, True)]
+
+
+def test_favorites_changed_during_a_sync_keep_their_streams(world):
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU)]
+
+    def home_streams(*_):
+        world.choose(1, SUBARU)
+        return [('old', 'T', 1, 0, '', '', '', 0, 0)]
+    with patch.object(sync, 'home_streams', home_streams):
+        world.run(1)
+    assert world.db.execute('SELECT count(*) FROM streams').fetchone()[0] == 0
 
 
 def test_failed_writes_are_reported(world):
@@ -369,7 +440,9 @@ def test_reusing_results_does_not_extend_their_life(world):
     before = world.state('snapshot')['fetched_at']
     # 2人目だけが追跡している、ホロジュールにない配信を追加で取得する
     world.videos.append(video(vid(3), OKAYU))
-    world.db.execute("INSERT INTO streams VALUES (2, ?, 'T', 1, 0)", (vid(3),))
+    world.db.execute("INSERT INTO streams (user_id, video_id, title, start_at, live)"
+                     " VALUES (2, ?, 'T', 1, 0)",
+                     (vid(3),))
     world.run(2, fresh=False)
     assert world.youtube.calls == [('videos', 1)]
     assert vid(3) in world.state('snapshot')['videos'] and world.state('snapshot')['fetched_at'] == before

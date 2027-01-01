@@ -47,6 +47,7 @@ type Server struct {
 
 	runner   *Runner
 	members  []Member
+	names    map[string]string // 推しに選べないものも含む、全チャンネルの名前
 	groups   []Group
 	discord  *http.Client
 	testLock sync.Mutex
@@ -54,8 +55,12 @@ type Server struct {
 }
 
 func NewServer(config *Config, store *Store, google *Google, box *Box, runner *Runner, members []Member) *Server {
+	names := map[string]string{}
+	for _, m := range members {
+		names[m.ChannelID] = m.Name
+	}
 	groups, members := arrange(members)
-	return &Server{config: config, store: store, google: google, box: box, runner: runner, members: members, groups: groups,
+	return &Server{names: names, config: config, store: store, google: google, box: box, runner: runner, members: members, groups: groups,
 		discord: newDiscordClient(), lastTest: map[int64]time.Time{}}
 }
 
@@ -78,7 +83,7 @@ type page struct {
 
 func (s *Server) Handler() http.Handler {
 	e := echo.New()
-	e.Renderer = renderer{template.Must(template.New("").Funcs(template.FuncMap{"announcement": s.announcement}).
+	e.Renderer = renderer{template.Must(template.New("").Funcs(template.FuncMap{"announcement": s.announcement, "tagURL": tagURL, "now": time.Now}).
 		ParseFS(templateFiles, "templates/*.html"))}
 	e.HTTPErrorHandler = s.handleError
 
@@ -94,6 +99,8 @@ func (s *Server) Handler() http.Handler {
 	e.StaticFS("/", echo.MustSubFS(staticFiles, "static"))
 	e.GET("/", s.home)
 	e.GET("/healthz", s.health)
+	colors := memberColors(s.members)
+	e.GET("/members.css", func(c *echo.Context) error { return c.Blob(http.StatusOK, "text/css; charset=utf-8", []byte(colors)) })
 	e.GET("/help", s.help)
 	e.GET("/terms", s.terms)
 	e.GET("/policy", s.policy)
@@ -104,8 +111,8 @@ func (s *Server) Handler() http.Handler {
 	member := e.Group("", s.requireUser)
 	member.POST("/calendar", s.createCalendar)
 	member.POST("/sync", s.syncNow)
-	member.GET("/favorites", s.favorites)
-	member.POST("/favorites", s.saveFavorites)
+	member.GET("/oshi", s.favorites)
+	member.POST("/oshi", s.saveFavorites)
 	member.GET("/notifications", s.notifications)
 	member.POST("/notifications", s.saveNotify)
 	member.POST("/notifications/webhook", s.saveWebhook)
@@ -126,6 +133,7 @@ func (s *Server) Handler() http.Handler {
 	admin.POST("/users/:id/unblock", s.adminUnblock)
 	admin.POST("/users/:id/delete", s.adminDelete)
 	admin.GET("/invites", s.adminInvites)
+	admin.GET("/logs", s.adminLogs)
 	admin.POST("/invites", s.adminInvite)
 	admin.POST("/invites/remove", s.adminUninvite)
 	return e
@@ -195,8 +203,29 @@ func (s *Server) renderHome(c *echo.Context, status int, p page) error {
 	if p.Message == "" {
 		p.Message = noticeErrors[c.QueryParam("done")]
 	}
+	// 保存してあるのはチャンネル ID だけなので、名前や推しマークを補う
+	for _, streams := range [][]Stream{state.Coming.Streams, state.Past.Streams} {
+		for i := range streams {
+			stream := &streams[i]
+			stream.Host = s.member(stream.Host.ChannelID)
+			for j, m := range stream.Members {
+				stream.Members[j] = s.member(m.ChannelID)
+			}
+		}
+	}
 	return c.Render(status, "home.html", settingsPage{page: p, Settings: v, Oshi: oshi(s.groups, v.Favorites),
-		Notice: notices[c.QueryParam("done")], Sync: state})
+		Memorials: memorials(v.pick(s.members), time.Now()),
+		Notice:    notices[c.QueryParam("done")], Sync: state})
+}
+
+// member は、推しに選べないチャンネルなら名前だけを補う。一覧から外れたメンバーを、前に選んだままの人もいる
+func (s *Server) member(channelID string) Member {
+	for _, m := range s.members {
+		if m.ChannelID == channelID {
+			return m
+		}
+	}
+	return Member{ChannelID: channelID, Name: s.names[channelID]}
 }
 
 func (s *Server) login(c *echo.Context) error {
@@ -242,7 +271,7 @@ func (s *Server) callback(c *echo.Context) error {
 	login, err := s.readLogin(c)
 	s.setCookie(c, loginCookie, "", -time.Second)
 	if err != nil || subtle.ConstantTimeCompare([]byte(c.QueryParam("state")), []byte(login.State)) != 1 {
-		return s.message(c, http.StatusBadRequest, "ログインの有効期限が切れました。もう一度お試しください。")
+		return s.message(c, http.StatusBadRequest, "ログインの途中で時間が空いたため、続けられませんでした。もう一度お試しください。")
 	}
 	if c.QueryParam("error") != "" {
 		return s.message(c, http.StatusOK, "ログインをキャンセルしました。")
@@ -491,7 +520,7 @@ func securityHeaders(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		h := c.Response().Header()
 		h.Set("Content-Security-Policy",
-			"default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+			"default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' https://i.ytimg.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")

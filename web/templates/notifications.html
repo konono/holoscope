@@ -1,37 +1,43 @@
 {{template "header" .}}
 <div class="mx-auto max-w-2xl">
 <h1>Discord通知</h1>
-<p class="mt-2 mb-6 text-muted-foreground">推しの配信が増えた時や始まる時に、あなたのDiscordチャンネルへメッセージを送ります。始まる前に知りたいだけなら、<a class="link underline" href="/help#remind">Googleカレンダーの通知</a>でも足ります。</p>
+<p class="mt-2 mb-6 text-muted-foreground">推しの配信が始まった時などに、Discordへメッセージが届きます。Discordは、スマホでもパソコンでも使える、無料の会話アプリです。</p>
 {{template "messages" .}}
+{{if .Settings.HasWebhook}}
 <section class="card mb-6">
-  <div class="card-header"><h2>通知先</h2>{{if .Settings.HasWebhook}}<span class="badge badge-success">登録済み</span>{{else}}<span class="badge">未設定</span>{{end}}</div>
+  <div class="card-header"><h2>送り先</h2><span class="badge badge-success">登録済み</span></div>
   <div class="card-content">
-    {{if .Settings.HasWebhook}}
-    <div class="mb-6 flex flex-wrap gap-3">
+    <div class="flex flex-wrap gap-3">
       <form method="post" action="/notifications/test"><button class="btn btn-outline">テスト通知を送る</button></form>
       <form method="post" action="/notifications/webhook/remove"><button class="btn btn-destructive">解除する</button></form>
     </div>
-    {{else}}
-    <p class="mb-3">「ウェブフック」という、チャンネルの送り先URLを登録します。パソコンでの手順です。</p>
-    <ol class="mb-6 list-decimal space-y-1.5 pl-6 marker:text-muted-foreground">
-      <li>Discordで、通知を受け取りたいサーバーの「サーバー設定」→「連携サービス」を開く</li>
-      <li>「ウェブフックを作成」を押し、送り先のチャンネルを選ぶ</li>
-      <li>「ウェブフックURLをコピー」を押し、下の欄に貼り付ける</li>
-    </ol>
-    {{end}}
-    <form method="post" action="/notifications/webhook">
-      <label class="label" for="webhook">{{if .Settings.HasWebhook}}別の通知先に変える{{else}}ウェブフックURL{{end}}</label>
-      <input class="input" type="url" id="webhook" name="webhook" required autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" aria-describedby="webhook-help">
-      <p class="hint mt-2 mb-4" id="webhook-help">このURLを知っている人は、誰でもそのチャンネルに投稿できます。ほかの人に見せないでください。</p>
-      <button class="btn btn-primary">登録する</button>
-    </form>
+    <p class="hint mt-4">メッセージは届くのにスマホが鳴らない時は、Discordの通知設定で、そのサーバーを「すべてのメッセージ」にします。</p>
+    <details class="more mt-5 border-t pt-4"><summary>別の送り先に変える</summary><div class="mt-4">{{template "discord-steps"}}</div></details>
   </div>
 </section>
+{{else}}
+<section class="card mb-6">
+  <div class="card-header"><h2>こんなメッセージが届きます</h2></div>
+  <div class="card-content">
+    {{template "discord-sample"}}
+    <ul class="sure mt-5">
+      <li>{{template "sure"}}<span>始まったら、<b>リンクからすぐ見に行けます</b></span></li>
+      <li>{{template "sure"}}<span><b>新しい枠や時刻の変更</b>にも気づけます</span></li>
+      <li>{{template "sure"}}<span><b>友だちと同じチャンネル</b>に届けて、一緒に待てます</span></li>
+    </ul>
+    <p class="hint">15分ごとに調べるため、始まった時の知らせは15分ほど遅れることがあります。始まる前に知りたいだけなら、<a class="link underline" href="/help#remind">Googleカレンダーの通知</a>が手軽です。</p>
+  </div>
+</section>
+<section class="card mb-6">
+  <div class="card-header"><h2>はじめかた</h2><span class="badge">未設定</span></div>
+  <div class="card-content more">{{template "discord-steps"}}</div>
+</section>
+{{end}}
 <form class="card" method="post" action="/notifications">
   <fieldset>
     <legend class="float-left w-full border-b px-6 py-4 text-lg leading-snug font-semibold">通知の種類</legend>
     <div class="clear-both px-6 py-3">
-      {{if not .Settings.HasWebhook}}<p class="hint py-2">通知先を登録すると、選んだ種類の通知が届きます。</p>{{end}}
+      {{if not .Settings.HasWebhook}}<p class="hint py-2">送り先を登録すると、選んだ種類の通知が届きます。</p>{{end}}
       <label class="checkbox py-2.5"><input type="checkbox" name="added" value="1"{{if .Settings.Notify.Added}} checked{{end}}> 新しい配信が追加された時</label>
       <label class="checkbox py-2.5"><input type="checkbox" name="changed" value="1"{{if .Settings.Notify.Changed}} checked{{end}}> 開始時刻が変わった時</label>
       <label class="checkbox py-2.5"><input type="checkbox" name="soon" value="1"{{if .Settings.Notify.Soon}} checked{{end}}> もうすぐ始まる時（開始の15分前から直前まで）</label>

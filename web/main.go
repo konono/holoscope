@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 )
 
 func main() {
+	log.SetOutput(serverLogs.Writer()) // slog の既定の出力先も、これで変わる
 	command := run
 	if len(os.Args) == 2 && os.Args[1] == "health" {
 		command = checkHealth

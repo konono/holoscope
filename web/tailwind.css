@@ -67,6 +67,8 @@
   .checkbox input { @apply size-4.5 shrink-0 accent-primary; }
 
   .badge { @apply inline-flex w-fit shrink-0 items-center rounded-full border bg-card px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-muted-foreground; }
+  .badge-own { @apply border-transparent bg-foreground text-background; }
+  .badge-collab { @apply border-primary text-primary; }
   .badge-success { @apply border-transparent bg-success-soft text-success; }
   .badge-warning { @apply border-transparent bg-warning-soft text-warning; }
   .badge-destructive { @apply border-transparent bg-destructive-soft text-destructive; }
@@ -86,10 +88,31 @@
   .menu-panel { @apply absolute right-0 z-20 mt-2 w-64 rounded-md border bg-card p-1 shadow-md; }
   .menu-item { @apply flex min-h-11 w-full items-center rounded-sm px-3 text-left text-sm hover:bg-accent sm:min-h-9; }
 
-  .oshi dt { @apply mb-1.5 text-sm text-muted-foreground; }
+  /* メンバーの色は /members.css にある。暗い色や明るい色でも枠が見えるよう、文字の色を少し混ぜる */
+  .members label, .chips li, .celebrate, .who {
+    --member-line: color-mix(in oklab, var(--member, var(--color-primary)) 75%, var(--color-foreground));
+    --member-soft: color-mix(in oklab, var(--member, var(--color-primary)) 14%, var(--color-card));
+  }
+  .oshi dt { @apply mb-1.5 flex items-center gap-2 text-sm text-muted-foreground; }
   .oshi dd { @apply mb-4 last:mb-0; }
   .chips { @apply flex flex-wrap gap-1.5; }
-  .chips li { @apply rounded-full bg-primary-soft px-2.5 py-0.5 text-sm font-medium text-primary; }
+  .chips li { @apply rounded-full border text-sm font-medium; border-color: var(--member-line); background-color: var(--member-soft); }
+  .chips a { @apply flex min-h-9 flex-wrap items-center gap-x-1.5 px-3 py-1 sm:min-h-8; }
+  .chips a[href] { @apply hover:underline hover:underline-offset-4 rounded-full focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none; }
+  .chips .mark { @apply text-base leading-none; }
+  .chips small { @apply text-xs font-normal; }
+
+  .stream { @apply grid grid-cols-[7rem_1fr] gap-x-3 border-b px-4 py-3.5 last:border-b-0 sm:grid-cols-[4rem_10rem_1fr] sm:gap-x-4 sm:px-6; }
+  .stream-time { @apply col-start-2 mb-1 text-lg leading-none font-semibold tabular-nums sm:col-start-1 sm:row-start-1 sm:mb-0 sm:pt-0.5; }
+  .stream-thumb { @apply col-start-1 row-span-2 row-start-1 self-start sm:col-start-2 sm:row-span-1; }
+  .stream-thumb img { @apply aspect-video h-auto w-full rounded-md border bg-muted object-cover; }
+  .stream-body { @apply col-start-2 min-w-0 wrap-anywhere sm:col-start-3; }
+  /* 外のサイトは新しいタブで開く。配信や推しのリンクは数が多いので、印は付けない */
+  a[target="_blank"]:not(.stream a, .chips a)::after { content: "↗" / "（新しいタブで開きます）"; @apply ml-0.5 inline-block text-[0.85em] no-underline; }
+  .stream-who { @apply mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground; }
+  .who { @apply rounded-full border px-2 text-foreground; border-color: var(--member-line); background-color: var(--member-soft); }
+  .tags { @apply mt-0.5 flex flex-wrap gap-x-4 text-sm; }
+  .tags a { @apply py-1 text-muted-foreground underline-offset-4 hover:text-primary hover:underline; }
 
   .step { @apply flex gap-4; }
   .step h3 { @apply font-semibold; }
@@ -102,8 +125,63 @@
   .wants b { @apply font-medium text-primary; }
   .wants span { @apply text-sm text-muted-foreground; }
 
-  .toc.toc { @apply mt-3 mb-0 list-none space-y-0 pl-0; }
-  .toc a { @apply flex min-h-11 items-center border-t px-6 font-medium no-underline hover:bg-accent; }
+  /* 使い方。選んだ質問の答えだけを出す。URL の #phone などで決まるので、ほかのページからも直接開ける */
+  .guide { @apply grid items-start gap-6 md:grid-cols-[16rem_1fr] md:gap-8; }
+  .asks { @apply grid grid-cols-2 gap-2 md:sticky md:top-24 md:grid-cols-1; }
+  .asks li:first-child { @apply col-span-2 md:col-span-1; }
+  .asks span { word-break: auto-phrase; }
+  .asks a { @apply flex h-full min-h-14 items-center gap-3 rounded-lg border bg-card px-3 py-2 text-sm leading-snug font-medium shadow-xs transition-colors hover:bg-accent md:px-4 md:text-base; }
+  .asks svg { @apply size-6 shrink-0 text-primary; }
+  .guide:not(:has(.answer:not(#calendar):target)) [href="#calendar"],
+  .guide:has(#phone:target) [href="#phone"],
+  .guide:has(#remind:target) [href="#remind"],
+  .guide:has(#missing:target) [href="#missing"],
+  .guide:has(#stop:target) [href="#stop"] { @apply border-primary bg-primary-soft text-primary; }
+  /* :has() がない古いブラウザでは、全部の答えを並べる */
+  @supports selector(:has(a)) {
+    .answer:not(:target, #calendar), .guide:has(.answer:not(#calendar):target) #calendar { @apply hidden; }
+  }
+  .answer { @apply mb-6 scroll-mt-4 rounded-xl border bg-card p-5 shadow-sm sm:p-8 md:scroll-mt-44; word-break: auto-phrase; }
+  .answer h2 { @apply mb-3 text-xl text-balance sm:text-2xl; }
+  .answer h3 { @apply mb-3 font-semibold; }
+  .answer p { @apply mb-4 last:mb-0; }
+  .answer > h3 { @apply mt-8; }
+  .answer > details { @apply mt-6 border-t pt-4; }
+  .answer summary, .more summary { @apply w-fit py-1 font-medium text-primary; }
+  .answer details p { @apply mt-3 mb-2; }
+  .answer details li { @apply py-1.5; }
+  .choices { @apply mt-6 grid gap-8 border-t pt-6 lg:grid-cols-2 lg:gap-0; }
+  .choices > div + div { @apply border-t pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8; }
+  .choices > div:first-child { @apply lg:pr-8; }
+  .choice { @apply text-lg font-semibold text-primary; }
+  .sure { @apply mb-5 space-y-2; }
+  .sure li { @apply flex gap-2.5; }
+  .steps { @apply mb-4 space-y-3 last:mb-0; counter-reset: step; }
+  .steps > li { @apply relative min-h-7 pl-10 before:absolute before:left-0 before:flex before:size-7 before:items-center before:justify-center before:rounded-full before:bg-primary-soft before:text-sm before:font-semibold before:text-primary; counter-increment: step; }
+  .steps > li::before { content: counter(step); }
+  .steps > li > b:first-child { @apply block font-semibold; }
+  /* 設定画面で、上から順に開くもの。実際の設定画面の行に似せる */
+  .path { @apply mb-4 divide-y divide-border overflow-hidden rounded-lg bg-muted text-sm font-medium; }
+  .path li { @apply flex min-h-10 items-center justify-between px-4 py-2 after:text-lg after:leading-none after:text-muted-foreground; }
+  .path li::after { content: "›" / ""; }
+  .more .steps { @apply space-y-8; }
+  .more .steps > li > :not(b, :last-child) { @apply mb-3; }
+  .more details .path { @apply mt-2; }
+  /* Discord に届くメッセージの見本 */
+  .message { @apply mb-4 flex gap-3 rounded-lg border bg-muted p-4 text-sm wrap-anywhere; }
+  .message-icon { @apply flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground; }
+  .message-icon svg { @apply size-5; }
+  .answer .message p { @apply mb-0; }
+  .sample { @apply grid items-center gap-6 lg:grid-cols-[1fr_1.1fr]; }
+  .sample-event { @apply mb-0 flex flex-col gap-1 rounded-md border-l-4 border-primary bg-primary-soft px-4 py-4 text-primary; }
+  .sample ul { @apply space-y-3 text-sm text-muted-foreground; }
+  .sample li b { @apply block text-base font-semibold text-foreground; }
+  .sample-check { @apply flex items-center gap-3 rounded-md border border-primary bg-primary-soft px-4 py-3 font-medium text-primary; }
+  .sample-check svg { @apply size-5 shrink-0; }
+  .stops { @apply mt-5 divide-y divide-border; }
+  .stops li { @apply flex flex-col items-start gap-3 py-5 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-8; }
+  .stops h3 { @apply mb-1; }
+  .stops p { @apply text-muted-foreground; }
 
   .members { @apply grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5; }
   .members label { @apply flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border bg-card px-3 py-2 text-sm leading-snug font-medium wrap-anywhere shadow-xs transition-colors hover:bg-accent; }
@@ -119,7 +197,11 @@
   .jump { @apply flex gap-2 overflow-x-auto px-4 py-2 sm:py-0 sm:flex-wrap sm:overflow-visible sm:px-0; }
   .jump a { @apply inline-flex whitespace-nowrap min-h-10 items-center rounded-full border bg-card px-3.5 text-sm font-medium transition-colors hover:bg-accent sm:min-h-8; }
   .members input { @apply size-4.5 shrink-0 accent-primary; }
-  .members label:has(:checked) { @apply border-primary bg-primary-soft; }
+  .members label:has(:checked), .celebrate { border-color: var(--member-line); background-color: var(--member-soft); }
+  .members label:has(:checked) small { @apply text-foreground/75; }
+  .mark { @apply shrink-0 text-lg leading-none whitespace-nowrap; }
+  .celebrate { @apply mb-6 rounded-lg border px-4 py-3; }
+  .celebrate b { @apply mx-1 font-semibold; }
   .members label:has(:focus-visible) { @apply ring-[3px] ring-ring/50; }
   .members input:focus-visible { @apply outline-none; }
 
@@ -136,8 +218,6 @@
   .table-wrap th { @apply h-10 px-3 font-medium text-muted-foreground first:pl-6 last:pr-6; }
   .table-wrap td { @apply border-t px-3 py-2.5 tabular-nums first:pl-6 last:pr-6; }
   .table-wrap tbody th { @apply h-auto border-t py-2.5; }
-  .compare table { @apply whitespace-normal; }
-  .compare :is(th, td) { @apply px-2 first:pl-4 last:pr-4 sm:px-3 sm:first:pl-6; }
   .table-wrap tbody tr { @apply transition-colors hover:bg-muted/50; }
 
   .prose { @apply mx-auto max-w-2xl; }

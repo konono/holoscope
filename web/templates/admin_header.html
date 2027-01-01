@@ -4,6 +4,7 @@
   <a class="tab" href="/admin"{{if eq .Tab "home"}} aria-current="page"{{end}}>概要</a>
   <a class="tab" href="/admin/users"{{if eq .Tab "users"}} aria-current="page"{{end}}>利用者</a>
   <a class="tab" href="/admin/invites"{{if eq .Tab "invites"}} aria-current="page"{{end}}>招待</a>
+  <a class="tab" href="/admin/logs"{{if eq .Tab "logs"}} aria-current="page"{{end}}>ログ</a>
 </nav>
 {{template "messages" .}}
 {{end}}

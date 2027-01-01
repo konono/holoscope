@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -28,7 +29,7 @@ func (a *app) fakeSync(status string) *[][]int64 {
 }
 
 func (a *app) choose(b *browser) {
-	b.do("POST", "/favorites", url.Values{"channel": {a.server.members[0].ChannelID}})
+	b.do("POST", "/oshi", url.Values{"channel": {a.server.members[0].ChannelID}})
 }
 
 func TestSavingFavoritesStartsSync(t *testing.T) {
@@ -36,14 +37,95 @@ func TestSavingFavoritesStartsSync(t *testing.T) {
 	calls := a.fakeSync("ok")
 	a.choose(b)
 	_, body := b.do("GET", "/", nil)
-	check(t, strings.Contains(body, "同期しています") && strings.Contains(body, `http-equiv="refresh"`) && !strings.Contains(body, "今すぐ同期"), body)
+	check(t, strings.Contains(body, "カレンダーに入れています") && strings.Contains(body, `http-equiv="refresh"`) && !strings.Contains(body, "今すぐカレンダー同期"), body)
 
 	a.server.runner.runPending(t.Context())
-	a.store.db.Exec("INSERT INTO streams VALUES (1, 'live0000000', '<b>Live</b>', 1, 1), (1, 'next0000000', 'Next', 1798801200, 0)")
+	a.store.db.Exec("INSERT INTO streams (user_id, video_id, title, start_at, live) VALUES (1, 'live0000000', '<b>Live</b>', 1, 1), (1, 'next0000000', 'Next', 1798801200, 0)")
 	_, body = b.do("GET", "/", nil)
-	check(t, len(*calls) == 1 && strings.Contains(body, "に同期しました") && strings.Contains(body, "次は") && !strings.Contains(body, `http-equiv="refresh"`), body)
+	check(t, len(*calls) == 1 && strings.Contains(body, "に、カレンダーを最新にしました") && strings.Contains(body, "次は") && !strings.Contains(body, `http-equiv="refresh"`), body)
 	check(t, strings.Contains(body, "配信中") && strings.Contains(body, "&lt;b&gt;Live") && strings.Contains(body, "1月1日（金）</h3>") && strings.Contains(body, ">20:00<"), body)
 	check(t, strings.Index(body, "Live&lt;") < strings.Index(body, ">Next<"), "live streams come first")
+}
+
+func TestStreamsShowWhoAppears(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.fakeSync("ok")
+	a.choose(b)
+	a.server.runner.runPending(t.Context())
+	host, guest := a.server.members[0], a.server.members[1]
+	insert := func(id, channel, title, host, members string) {
+		if _, err := a.store.db.Exec("INSERT INTO streams VALUES (1, ?, ?, 1798801200, 0, ?, ?, ?, 0, 0)", id, title, host, members, channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("own00000000", "Own Ch.", "【歌枠】A: うたう", host.ChannelID, host.ChannelID)
+	_, body := b.do("GET", "/", nil)
+	check(t, strings.Contains(body, host.Name) && strings.Contains(body, "自枠") && !strings.Contains(body, "コラボ") && !strings.Contains(body, "Own Ch."), body)
+	check(t, strings.Contains(body, `src="https://i.ytimg.com/vi/own00000000/mqdefault.jpg"`), body)
+	check(t, strings.Contains(body, `<span class="badge">歌枠</span>`) && strings.Contains(body, "https://x.com/search?f=live&amp;q=%23"), body)
+
+	a.store.db.Exec("DELETE FROM streams")
+	insert("guest000000", "Other Ch.", "雑談", "UCunknown", guest.ChannelID)
+	_, body = b.do("GET", "/", nil)
+	check(t, strings.Contains(body, "Other Ch.の枠に") && strings.Contains(body, guest.Name) && strings.Contains(body, "コラボ") && !strings.Contains(body, "自枠") && !strings.Contains(body, "x.com"), body)
+}
+
+func TestPastStreamsSinceYesterday(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.fakeSync("ok")
+	a.choose(b)
+	a.server.runner.runPending(t.Context())
+	now := time.Now().In(jst)
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jst)
+	insert := func(id string, at time.Time, ended bool) {
+		a.store.db.Exec("INSERT INTO streams (user_id, video_id, title, start_at, live, ended) VALUES (1, ?, ?, ?, 0, ?)", id, "T-"+id, at.Unix(), ended)
+	}
+	insert("old", midnight.AddDate(0, 0, -1).Add(-time.Minute), true)
+	insert("early", midnight.AddDate(0, 0, -1), true)
+	insert("late", midnight.Add(-time.Minute), true)
+	insert("next", now.Add(time.Hour), false)
+	// 予定ではなく、実際に始まった時刻で決める
+	insert("delayed", midnight.AddDate(0, 0, -1).Add(-5*time.Minute), true)
+	insert("hasty", midnight.AddDate(0, 0, -1), true)
+	a.store.db.Exec("UPDATE streams SET started_at = ? WHERE video_id = 'delayed'", midnight.AddDate(0, 0, -1).Add(5*time.Minute).Unix())
+	a.store.db.Exec("UPDATE streams SET started_at = ? WHERE video_id = 'hasty'", midnight.AddDate(0, 0, -1).Add(-5*time.Minute).Unix())
+	_, body := b.do("GET", "/", nil)
+	at := func(text string) int { return strings.Index(body, text) }
+	check(t, at("T-old") < 0 && at("T-next") > 0 && at("T-next") < at("最近の配信") && at("最近の配信") < at("昨日 ") && at("昨日 ") < at("T-late") && at("T-late") < at("T-early"), body)
+	check(t, at("T-hasty") < 0 && at("T-late") < at("T-delayed") && at("T-delayed") < at("T-early") && strings.Contains(body, ">00:05<"), body)
+}
+
+// 推しに選べなくなったメンバーを、前に選んだままの人には、名前を補って出す
+func TestStreamsOfUnlistedMembers(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.fakeSync("ok")
+	a.choose(b)
+	a.server.runner.runPending(t.Context())
+	a.server.names["UCformer"] = "前のメンバー"
+	a.store.db.Exec(`INSERT INTO streams VALUES (1, 'own00000000', 'A', 1798801200, 0, 'UCformer', 'UCformer', 'Former Ch.', 0, 0),
+		(1, 'guest000000', 'B', 1798801200, 0, 'UCother', 'UCformer', 'Other Ch.', 0, 0),
+		(1, 'unknown0000', 'C', 1798801200, 0, 'UCunknown', 'UCunknown', 'Unknown Ch.', 0, 0)`)
+	_, body := b.do("GET", "/", nil)
+	check(t, strings.Count(body, ">前のメンバー</span>") == 2 && strings.Contains(body, "Other Ch.の枠に"), body)
+	check(t, strings.Contains(body, ">Unknown Ch.</span>"), "the channel title is used when the name is unknown")
+}
+
+func TestStreamMarks(t *testing.T) {
+	for title, want := range map[string]string{
+		"【3D LIVE】誕生日ライブ":      "記念 3D",
+		"【新衣装】お披露目":            "新衣装",
+		"【 #歌枠 】登録者耐久 KARAOKE": "歌枠 耐久",
+		"【凸待ち】":                "凸待ち",
+		"【参加型】スプラ":             "参加型",
+		"3Dゲームを遊ぶ":             "",
+		"朝活":                   "",
+	} {
+		var got []string
+		for _, mark := range (Stream{Title: title}).Marks() {
+			got = append(got, mark.Label)
+		}
+		check(t, strings.Join(got, " ") == want, fmt.Sprintf("%s: %v", title, got))
+	}
 }
 
 func TestManualSync(t *testing.T) {
@@ -68,7 +150,7 @@ func TestRunnerFailureIsShown(t *testing.T) {
 	a.choose(b)
 	a.server.runner.runPending(t.Context())
 	_, body := b.do("GET", "/", nil)
-	check(t, strings.Contains(body, "の同期に失敗しました") && strings.Contains(body, "今すぐ同期"), body)
+	check(t, strings.Contains(body, "は、カレンダーを更新できませんでした") && strings.Contains(body, "今すぐカレンダー同期"), body)
 }
 
 func TestRequestDuringSyncRunsAgain(t *testing.T) {
@@ -90,7 +172,7 @@ func TestReconnectResumesSync(t *testing.T) {
 	a.choose(b)
 	a.server.runner.runPending(t.Context())
 	_, body := b.do("GET", "/", nil)
-	check(t, strings.Contains(body, "Googleに再接続") && !strings.Contains(body, "今すぐ同期"), body)
+	check(t, strings.Contains(body, "Googleでログインし直す") && !strings.Contains(body, "今すぐカレンダー同期"), body)
 	b.login()
 	check(t, a.server.runner.Busy(1) && len(a.google.calendars) == 1, "should sync again with the same calendar")
 }
@@ -111,7 +193,7 @@ func TestDeletedCalendarCanBeRecreated(t *testing.T) {
 	check(t, before != after && len(a.google.calendars) == 2, "exactly one new calendar should be created")
 	a.server.runner.runPending(t.Context())
 	_, body = b.do("GET", "/", nil)
-	check(t, strings.Contains(body, "に同期しました"), body)
+	check(t, strings.Contains(body, "に、カレンダーを最新にしました"), body)
 }
 
 func TestSyncTargets(t *testing.T) {
@@ -152,7 +234,7 @@ func TestRequestsAreLimitedPerUser(t *testing.T) {
 		r.runPending(t.Context())
 	}
 	check(t, len(*calls) == requestLimit, "requests below the limit should run")
-	resp, _ := b.do("POST", "/favorites", url.Values{"channel": {a.server.members[1].ChannelID}})
+	resp, _ := b.do("POST", "/oshi", url.Values{"channel": {a.server.members[1].ChannelID}})
 	check(t, resp.Header.Get("Location") == "/?done=later" && !r.Busy(1), "saving should not start a sync over the limit")
 	settings, _ := a.store.Settings(t.Context(), 1)
 	check(t, settings.Favorites[a.server.members[1].ChannelID], "favorites must still be saved")
@@ -239,13 +321,10 @@ func TestResendCommand(t *testing.T) {
 
 func TestStreamsAreGroupedByDay(t *testing.T) {
 	now := time.Now()
-	s := SyncState{Streams: []Stream{{Title: "Ch: A", StartAt: now, Live: true}, {Title: "x", StartAt: now},
+	s := streamList{Streams: []Stream{{Title: "A", StartAt: now, Live: true}, {Title: "x", StartAt: now},
 		{Title: "y", StartAt: now}, {Title: "z", StartAt: now.AddDate(0, 0, 1)}}}
 	days := s.Days()
 	check(t, len(days) == 3 && days[0].Label == "配信中" && days[0].Live && len(days[1].Streams) == 2, "live, today, tomorrow")
-	check(t, s.Streams[0].Channel() == "Ch" && s.Streams[0].Name() == "A" && s.Streams[1].Channel() == "" && s.Streams[1].Name() == "x", "split the title")
-	ambiguous := Stream{Title: "A: B: C"}
-	check(t, ambiguous.Channel() == "" && ambiguous.Name() == "A: B: C", "do not guess where the channel name ends")
 	at := time.Date(2027, 1, 1, 15, 30, 0, 0, time.UTC) // 日本時間では翌日の0時30分
 	check(t, dayLabel(at, at.Add(-time.Hour)) == "明日 1月2日（土）" && dayLabel(at, at) == "今日 1月2日（土）" &&
 		dayLabel(at, at.AddDate(0, 0, -3)) == "1月2日（土）", "labels use Japan time")
@@ -257,7 +336,7 @@ func TestHomeDoesNotClaimNoStreamsAfterAProblem(t *testing.T) {
 	for status, none := range map[string]bool{"ok": true, "partial": false, "error": false} {
 		a.store.db.Exec("UPDATE users SET sync_status = ?, synced_at = ?", status, time.Now().Unix())
 		_, body := b.do("GET", "/", nil)
-		check(t, strings.Contains(body, "配信予定はありません") == none, status)
+		check(t, strings.Contains(body, "配信予定は、まだ出ていません") == none, status)
 		check(t, strings.Contains(body, "配信予定を表示できません") != none, status)
 	}
 }
@@ -276,4 +355,16 @@ func TestGuidesPointToExistingPlaces(t *testing.T) {
 	for _, link := range links.FindAllStringSubmatch(home+notifications+strings.ReplaceAll(help, `"#main"`, ""), -1) {
 		check(t, link[1] == "main" || strings.Contains(help, `id="`+link[1]+`"`), "missing section: "+link[1])
 	}
+}
+
+func TestHowLongAStreamHasBeenLive(t *testing.T) {
+	now := time.Now()
+	for ago, want := range map[time.Duration]string{
+		20 * time.Second: "はじまったばかり", 59*time.Minute + 50*time.Second: "配信開始から59分",
+		time.Hour: "配信開始から1時間0分", 27*time.Hour + 5*time.Minute: "配信開始から27時間5分",
+		-time.Minute: "はじまったばかり"} {
+		got := Stream{Live: true, StartedAt: now.Add(-ago)}.LiveFor(now)
+		check(t, got == want, ago.String()+": "+got)
+	}
+	check(t, Stream{StartedAt: now}.LiveFor(now) == "" && Stream{Live: true}.LiveFor(now) == "", "only for live streams with a known start")
 }
