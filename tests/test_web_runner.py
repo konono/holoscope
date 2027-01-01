@@ -326,7 +326,7 @@ def test_refresh_errors():
     for message, expected in cases.items():
         with patch.object(sync.Credentials, 'refresh', side_effect=RefreshError(message)):
             with pytest.raises(expected):
-                sync.build_calendar('r', 'i', 's', None)
+                sync.build_calendar('r', 'i', 's', None, None)
 
 
 def test_missing_database_is_not_created(tmp_path):

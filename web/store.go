@@ -65,6 +65,12 @@ var migrations = []string{
 	ALTER TABLE users ADD COLUMN events_until INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE users ADD COLUMN locked_until INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE users ADD COLUMN webhook_failed INTEGER NOT NULL DEFAULT 0;`,
+	// locked_by は同期中のプロセス、calendar_claim はカレンダーを作成中のリクエストの印。
+	// retry_at は、通知を送り終えたら0、送信中なら失敗とみなす時刻
+	`ALTER TABLE users ADD COLUMN locked_by TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN calendar_claim TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN calendar_claim_until INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE soon_sent ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 type User struct {
@@ -170,16 +176,45 @@ func (s *Store) CalendarID(ctx context.Context, userID int64) (id string, err er
 	return id, err
 }
 
-func (s *Store) SetCalendarID(ctx context.Context, userID int64, calendarID string) error {
+// ClaimCalendar は、カレンダーがまだなく、ほかに作成中のリクエストもなければ、作成する権利を取って true を返す
+func (s *Store) ClaimCalendar(ctx context.Context, userID int64, claim string) (bool, error) {
+	now := time.Now()
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE users SET calendar_claim = ?, calendar_claim_until = ?
+		WHERE id = ? AND calendar_claim_until <= ? AND (calendar_id = '' OR sync_status = ?)`,
+		claim, now.Add(calendarClaimLifetime).Unix(), userID, now.Unix(), syncCalendarMissing)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+func (s *Store) ReleaseCalendar(ctx context.Context, userID int64, claim string) error {
+	_, err := s.db.ExecContext(ctx,
+		"UPDATE users SET calendar_claim = '', calendar_claim_until = 0 WHERE id = ? AND calendar_claim = ?", userID, claim)
+	return err
+}
+
+// SetCalendarID は、作成する権利を失っていたら sql.ErrNoRows を返す
+func (s *Store) SetCalendarID(ctx context.Context, userID int64, claim, calendarID string) error {
 	// 新しいカレンダーには予定がないため、以前の同期の結果を消す
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx,
-		"UPDATE users SET calendar_id = ?, sync_status = '', synced_at = 0, events_until = 0, quiet = 1 WHERE id = ?", calendarID, userID); err != nil {
+	result, err := tx.ExecContext(ctx, `
+		UPDATE users SET calendar_id = ?, sync_status = '', synced_at = 0, events_until = 0, quiet = 1,
+			calendar_claim = '', calendar_claim_until = 0
+		WHERE id = ? AND calendar_claim = ?`, calendarID, userID, claim)
+	if err != nil {
 		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return sql.ErrNoRows
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM streams WHERE user_id = ?", userID); err != nil {
 		return err

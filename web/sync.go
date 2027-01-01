@@ -16,6 +16,10 @@ const (
 	// 手動の同期は、この間隔を空けないと受け付けない
 	manualSyncInterval = 30 * time.Second
 	shownStreams       = 10
+
+	// Google の応答を待つ時間 (トークンの更新と作成で最大30秒) より十分に長くする
+	calendarClaimLifetime = 2 * time.Minute
+	calendarWait          = 40 * time.Second
 )
 
 var jst = time.FixedZone("JST", 9*60*60)

@@ -38,12 +38,16 @@ def is_retryable(error, method):
     return error.resp.status >= 500 and method != 'POST'
 
 
-def paced_request(limiter):
-    """Google の API クライアントに渡す、回数を抑えたリクエストのクラスを返す"""
+def paced_request(limiter, check=lambda: None):
+    """Google の API クライアントに渡す、回数を抑えたリクエストのクラスを返す
+
+    check は送信の直前に毎回呼ばれ、続けてはいけない時に例外を投げる
+    """
     class PacedRequest(HttpRequest):
         def execute(self, http=None, num_retries=0):
             for attempt in range(RETRIES + 1):
                 limiter.wait()
+                check()
                 try:
                     return super().execute(http=http)
                 except HttpError as e:

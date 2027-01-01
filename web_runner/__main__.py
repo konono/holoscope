@@ -6,6 +6,7 @@ Web のプロセスから `python -m web_runner [--fresh] <利用者 ID>...` で
 import argparse
 import logging
 import os
+import threading
 import time
 import traceback
 from collections import Counter
@@ -18,14 +19,15 @@ from googleapiclient.errors import HttpError
 from holoscope.health import find_problem
 from holoscope.members import load_members
 
-from .notify import send
+from .notify import combine, send
 from .pace import Limiter
 from .source import Source
-from .store import Store
+from .store import LockLost, Store
 from .sync import CalendarMissing, Disconnected, WebHealth, build_calendar, sync_user
 
 log = logging.getLogger('web_runner')
 CLAIM_WAIT = 60
+RENEW_SECONDS = 60
 
 
 def describe(error):
@@ -52,14 +54,27 @@ class Runner:
         self.members = load_members()
 
     def run(self, user_ids):
-        # 同期を先に終わらせてから、残りの通知を待つ
-        with ThreadPoolExecutor(self.threads) as self.notifications, \
-                ThreadPoolExecutor(self.threads) as users:
-            counts = Counter(users.map(self.sync, self.store.oldest_first(user_ids)))
+        finished = threading.Event()
+        threading.Thread(target=self.keep_locks, args=(finished,), daemon=True).start()
+        try:
+            # 同期を先に終わらせてから、残りの通知を待つ
+            with ThreadPoolExecutor(self.threads) as self.notifications, \
+                    ThreadPoolExecutor(self.threads) as users:
+                counts = Counter(users.map(self.sync, self.store.oldest_first(user_ids)))
+        finally:
+            finished.set()
         self.store.clean()
         self.source.save()
         log.info(f'results: {dict(counts)}, YouTube quota used today: {self.source.quota.used}')
         self.report_health()
+
+    def keep_locks(self, finished):
+        """同期が長引いても、別のプロセスが同じ人の同期を始めないようにする"""
+        while not finished.wait(RENEW_SECONDS):
+            try:
+                self.store.renew()
+            except Exception as e:
+                log.error(f'could not renew the locks: {describe(e)}')
 
     def claim(self, user_id):
         # 手動の同期は、定期の同期が同じ人を処理し終えるまで待つ
@@ -87,11 +102,15 @@ class Runner:
             status, messages = sync_user(
                 user, self.members, self.source, self.store,
                 lambda: build_calendar(user.refresh_token, self.env['GOOGLE_CLIENT_ID'],
-                                       self.env['GOOGLE_CLIENT_SECRET'], self.google),
+                                       self.env['GOOGLE_CLIENT_SECRET'], self.google,
+                                       lambda: self.store.check_lock(user_id)),
                 self.env['YOUTUBE_API_KEY'], self.now, reread=not self.fresh)
-            if messages and user.webhook_url:
+            if messages:
                 self.notifications.submit(self.notify, user, messages)
             return status
+        except LockLost:
+            # 結果は、後から始めたプロセスが保存する
+            status = 'busy'
         except Disconnected:
             status = 'disconnected'
             self.store.save_result(user, status, [])
@@ -108,7 +127,12 @@ class Runner:
 
     def notify(self, user, messages):
         try:
-            if not send(user.webhook_url, messages, self.discord):
+            result = None
+            for content, keys in combine(messages):
+                if result != 'gone':
+                    result = send(user.webhook_url, content, self.discord)
+                self.store.finish_soon(user.id, keys, sent=result == 'sent')
+            if result == 'gone':
                 log.warning(f'user {user.id}: the Discord webhook no longer exists')
                 self.store.webhook_gone(user)
         except Exception as e:

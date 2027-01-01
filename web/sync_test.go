@@ -116,7 +116,7 @@ func TestSyncTargets(t *testing.T) {
 	a := newApp(t)
 	for i, email := range []string{"friend@example.com", "other@example.com", "stranger@example.com"} {
 		u, _ := a.store.SaveLogin(t.Context(), email, email, "r")
-		a.store.SetCalendarID(t.Context(), u.ID, "c")
+		a.store.SetCalendarID(t.Context(), u.ID, "", "c")
 		if i == 1 {
 			a.store.db.Exec("UPDATE users SET sync_status = 'disconnected' WHERE id = ?", u.ID)
 		}

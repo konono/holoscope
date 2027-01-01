@@ -34,9 +34,9 @@ class FakeGoogle:
         self.delay, self.limited = delay, limited
         self.calendars, self.times, self.lock = {}, [], threading.Lock()
 
-    def connect(self, refresh_token, client_id, client_secret, limiter):
+    def connect(self, refresh_token, client_id, client_secret, limiter, check):
         time.sleep(self.delay / 2)
-        return sync.make_service(limiter, http=self)
+        return sync.make_service(limiter, check, http=self)
 
     def request(self, uri, method='GET', body=None, headers=None, **_):
         with self.lock:

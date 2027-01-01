@@ -3,6 +3,7 @@
 import base64
 import json
 import random
+import secrets
 import sqlite3
 import threading
 import time
@@ -12,10 +13,16 @@ from functools import wraps
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 NONCE_SIZE = 12
-# 同期中の印が残ったまま異常終了した時に、次の同期を受け付けるまでの秒数
+# 同期中の印の期限。同期中は延ばし続け、異常終了した時だけ期限が切れる
 LEASE_SECONDS = 600
+# 通知の送信中に異常終了した時に、送り直せるようになるまでの秒数
+SENDING_SECONDS = 900
 # 登録済みの予定の控えを使う期間。全員が同時に読み直さないよう、この範囲でばらつかせる
 EVENTS_TTL = (18 * 3600, 24 * 3600)
+
+
+class LockLost(Exception):
+    """同期中の印の期限が切れ、別のプロセスが同じ人の同期を始めた"""
 
 
 def locked(method):
@@ -48,6 +55,7 @@ class Store:
         self.db = sqlite3.connect(f'file:{path}?mode=rw', uri=True, timeout=30, isolation_level=None,
                                   check_same_thread=False)
         self.lock = threading.RLock()
+        self.owner = secrets.token_hex(16)
         # WAL なので、電源断で直近の結果が失われることはあっても壊れない
         self.db.execute('PRAGMA synchronous = NORMAL')
         self.db.execute('PRAGMA foreign_keys = ON')
@@ -67,12 +75,27 @@ class Store:
     def claim(self, user_id):
         """同期中の印を付ける。別のプロセスが同期中なら False を返す"""
         now = int(time.time())
-        return self.db.execute('UPDATE users SET locked_until = ? WHERE id = ? AND locked_until <= ?',
-                               (now + LEASE_SECONDS, user_id, now)).rowcount == 1
+        return self.db.execute(
+            'UPDATE users SET locked_until = ?, locked_by = ? WHERE id = ? AND locked_until <= ?',
+            (now + LEASE_SECONDS, self.owner, user_id, now)).rowcount == 1
 
     @locked
     def release(self, user_id):
-        self.db.execute('UPDATE users SET locked_until = 0 WHERE id = ?', (user_id,))
+        # 期限切れの後に別のプロセスが付けた印は消さない
+        self.db.execute("UPDATE users SET locked_until = 0, locked_by = '' WHERE id = ? AND locked_by = ?",
+                        (user_id, self.owner))
+
+    @locked
+    def renew(self):
+        """このプロセスが同期中の全員の期限を延ばす"""
+        self.db.execute('UPDATE users SET locked_until = ? WHERE locked_by = ?',
+                        (int(time.time()) + LEASE_SECONDS, self.owner))
+
+    @locked
+    def check_lock(self, user_id):
+        row = self.db.execute('SELECT locked_by FROM users WHERE id = ?', (user_id,)).fetchone()
+        if not row or row['locked_by'] != self.owner:
+            raise LockLost
 
     @locked
     def forget_events(self, user_id):
@@ -117,9 +140,9 @@ class Store:
             # 実行中にカレンダーが作り直されていたら、古い結果で上書きしない
             updated = self.db.execute(
                 'UPDATE users SET sync_status = ?, synced_at = ?, events = ?, events_until = ?'
-                ' WHERE id = ? AND calendar_id = ?',
+                ' WHERE id = ? AND calendar_id = ? AND locked_by = ?',
                 (status, int(time.time()), json.dumps(events or {}, ensure_ascii=False), until,
-                 user.id, user.calendar_id)).rowcount
+                 user.id, user.calendar_id, self.owner)).rowcount
             if updated and streams is not None:
                 self.db.execute('DELETE FROM streams WHERE user_id = ?', (user.id,))
                 self.db.executemany(
@@ -136,14 +159,24 @@ class Store:
         current = {r['channel_id'] for r in self.db.execute(
             'SELECT channel_id FROM favorites WHERE user_id = ?', (user.id,))}
         if current == user.channel_ids:
-            self.db.execute('UPDATE users SET quiet = 0 WHERE id = ?', (user.id,))
+            self.db.execute('UPDATE users SET quiet = 0 WHERE id = ? AND locked_by = ?',
+                            (user.id, self.owner))
 
     @locked
     def claim_soon(self, user_id, video_id, start_at):
-        """「もうすぐ開始」を初めて送る時だけ True を返す。手動の同期で何度も届くのを防ぐ"""
-        return self.db.execute(
-            'INSERT OR IGNORE INTO soon_sent (user_id, video_id, start_at) VALUES (?, ?, ?)',
-            (user_id, video_id, start_at)).rowcount == 1
+        """「もうすぐ開始」をまだ送っていない時だけ True を返す。手動の同期で何度も届くのを防ぐ"""
+        now = int(time.time())
+        return self.db.execute("""
+            INSERT INTO soon_sent (user_id, video_id, start_at, retry_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT DO UPDATE SET retry_at = excluded.retry_at WHERE retry_at BETWEEN 1 AND ?""",
+            (user_id, video_id, start_at, now + SENDING_SECONDS, now)).rowcount == 1
+
+    @locked
+    def finish_soon(self, user_id, keys, sent):
+        """送れたら送信済みにし、送れなければ次の同期で送り直せるようにする"""
+        self.db.executemany(
+            'UPDATE soon_sent SET retry_at = ? WHERE user_id = ? AND video_id = ? AND start_at = ?',
+            [(0 if sent else 1, user_id, *key) for key in keys])
 
     @locked
     def clean(self):

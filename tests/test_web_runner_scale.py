@@ -1,5 +1,6 @@
 """同時に処理しても、途中で止まっても、予定の重複や取りこぼしがないことを確かめる"""
 
+import base64
 import sqlite3
 import threading
 import time
@@ -8,12 +9,15 @@ from unittest.mock import patch
 
 import arrow
 import pytest
+import requests
 from googleapiclient.errors import HttpError
-from test_web_runner import OKAYU, SUBARU, FakeCalendar, vid, video
+from load_web_runner import FakeGoogle
+from test_web_runner import KEY, OKAYU, SUBARU, FakeCalendar, vid, video
 
 from web_runner import __main__ as runner
 from web_runner import notify, pace
 from web_runner.pace import Limiter
+from web_runner.store import LockLost, Store
 
 
 def column(world, name, user_id=1):
@@ -209,19 +213,29 @@ def test_only_safe_errors_are_retried(method, error, calls):
 
 
 def test_notifications_are_combined_within_the_limit():
-    combined = notify.combine(['a' * 900, 'b' * 900, 'c' * 900, 'd' * 3000])
-    assert [len(m) for m in combined] == [1802, 900, 2000]
+    combined = notify.combine([('a' * 900, 1), ('b' * 900, None), ('c' * 900, 2), ('d' * 3000, None)])
+    assert [(len(text), keys) for text, keys in combined] == [(1802, [1]), (900, [2]), (2000, [])]
 
 
-def test_discord_limits_and_deleted_webhooks(world):
-    def reply(status, **headers):
-        return SimpleNamespace(ok=status < 300, status_code=status, headers=headers)
+def reply(status, **headers):
+    return SimpleNamespace(ok=status < 300, status_code=status, headers=headers)
+
+
+@pytest.mark.parametrize('replies, result, calls', [
+    ([reply(429, **{'Retry-After': '0.1'}), reply(204)], 'sent', 2),
+    ([requests.ConnectionError(), reply(500), reply(204)], 'sent', 3),
+    ([reply(429)] * 3, 'failed', 3), ([requests.ReadTimeout()], 'failed', 1),
+    ([reply(400)], 'failed', 1), ([reply(404)], 'gone', 1)])
+def test_discord_errors(replies, result, calls):
     limiter = Limiter(1e9)
-    with patch('requests.post', side_effect=[reply(429, **{'Retry-After': '0.1'}), reply(204)]) as post:
-        start = time.monotonic()
-        assert notify.send('https://discord.example/x', ['a'], limiter)
-        assert post.call_count == 2 and time.monotonic() - start >= 0.1
+    with patch('requests.post', side_effect=replies) as post, patch.object(notify.time, 'sleep'), \
+            patch.object(limiter, 'pause') as pause:
+        assert notify.send('https://discord.example/x', 'a', limiter) == result
+    assert post.call_count == calls and pause.called == any(
+        getattr(r, 'status_code', 0) == 429 for r in replies)
 
+
+def test_deleted_webhook_is_not_used_again(world):
     world.add_user(1, OKAYU)
     world.videos = [video(vid(1), OKAYU)]
     with patch.object(world, '_post', return_value=reply(404)) as post:
@@ -230,3 +244,97 @@ def test_discord_limits_and_deleted_webhooks(world):
         world.videos.append(video(vid(2), OKAYU))
         world.run(1)
         assert post.call_count == 1
+
+
+@pytest.mark.parametrize('failure', [
+    {'side_effect': requests.ReadTimeout()}, {'return_value': reply(429, **{'Retry-After': '0'})}])
+def test_soon_is_sent_again_after_a_failure(world, failure):
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU, arrow.utcnow().shift(minutes=10).floor('second'))]
+    world.run(1)
+    with patch.object(world, '_post', **failure):
+        world.run(1)
+    assert world.run(1, fresh=False) == ['【通知】配信がもうすぐ開始されます！']
+    assert world.run(1, fresh=False) == []
+
+
+def test_soon_is_sent_again_after_a_crash_while_sending(world):
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU, arrow.utcnow().shift(minutes=10).floor('second'))]
+    world.run(1)
+    with patch.object(runner.Runner, 'notify'):  # 送信も、結果の記録もされない
+        world.run(1)
+    assert world.run(1) == []  # 送信中かもしれない間は送らない
+    world.db.execute('UPDATE soon_sent SET retry_at = 1')
+    assert len(world.run(1)) == 1
+
+
+def open_store(world):
+    return Store(world.path, base64.b64encode(KEY))
+
+
+def test_an_expired_lock_taken_by_another_process(world):
+    world.add_user(1, OKAYU)
+    first, second = open_store(world), open_store(world)
+    assert first.claim(1) and not second.claim(1)
+    first.check_lock(1)
+    world.db.execute('UPDATE users SET locked_until = 1')
+    assert second.claim(1)
+    with pytest.raises(LockLost):
+        first.check_lock(1)
+    # 先のプロセスは、後のプロセスの印を延ばしたり消したりせず、結果も上書きしない
+    world.db.execute('UPDATE users SET locked_until = ?', (int(time.time()) + 5,))
+    first.renew()
+    first.release(1)
+    first.save_result(first.user(1), 'error')
+    assert column(world, 'locked_by') == second.owner and column(world, 'sync_status') == ''
+    assert column(world, 'locked_until') <= time.time() + 5
+    second.renew()
+    assert column(world, 'locked_until') > time.time() + 500
+
+
+def test_locks_are_renewed_during_a_long_sync(world):
+    calendar = world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU)]
+    insert, seen = calendar.insert, []
+
+    def slow(**kwargs):
+        with sqlite3.connect(world.path) as db:
+            db.execute('UPDATE users SET locked_until = ?', (int(time.time()) + 1,))
+        time.sleep(0.3)
+        seen.append(open_store(world).claim(1))
+        with sqlite3.connect(world.path) as db:
+            seen.append(db.execute('SELECT locked_until FROM users').fetchone()[0] > time.time() + 500)
+        return insert(**kwargs)
+    with patch.object(runner, 'RENEW_SECONDS', 0.05), patch.object(calendar, 'insert', slow):
+        world.run(1)
+    assert seen == [False, True] and world.status(1) == 'ok'
+
+
+def test_two_processes_do_not_register_the_same_stream_twice(world):
+    """先のプロセスが長く止まって期限が切れ、別のプロセスが同期を終えた後に再開した場合"""
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(n), OKAYU) for n in range(4)]
+    google, inserts, run = FakeGoogle(0, 0), [], runner.run
+    request = google.request
+
+    def pausing(uri, method='GET', **kwargs):
+        result = request(uri, method, **kwargs)
+        if method == 'POST':
+            inserts.append(1)
+            if len(inserts) == 2:
+                with sqlite3.connect(world.path) as db:
+                    db.execute('UPDATE users SET locked_until = 1')
+                run([1], envs[0])
+        return result
+    google.request, envs = pausing, []
+
+    def first(user_ids, env, fresh):
+        envs.append(env)
+        run(user_ids, env, fresh)
+    with patch.object(world, '_connect', google.connect), patch.object(runner, 'run', first):
+        world.run(1)
+    events = google.calendars['cal1'].values()
+    ids = [e['extendedProperties']['private']['video_id'] for e in events]
+    assert sorted(ids) == [vid(n) for n in range(4)]
+    assert world.status(1) == 'ok' and column(world, 'locked_until') == 0

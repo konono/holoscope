@@ -40,7 +40,7 @@ class CalendarMissing(Exception):
     """利用者がカレンダーを削除した"""
 
 
-def build_calendar(refresh_token, client_id, client_secret, limiter):
+def build_calendar(refresh_token, client_id, client_secret, limiter, check):
     credentials = Credentials(None, refresh_token=refresh_token, token_uri=TOKEN_URI,
                               client_id=client_id, client_secret=client_secret)
     try:
@@ -49,12 +49,12 @@ def build_calendar(refresh_token, client_id, client_secret, limiter):
         if 'invalid_grant' in str(e):
             raise Disconnected from None
         raise
-    return make_service(limiter, credentials=credentials)
+    return make_service(limiter, check, credentials=credentials)
 
 
-def make_service(limiter, **auth):
+def make_service(limiter, check, **auth):
     # 接続はスレッド間で共有できないため、利用者ごとに作る
-    return build('calendar', 'v3', requestBuilder=paced_request(limiter), **auth)
+    return build('calendar', 'v3', requestBuilder=paced_request(limiter, check), **auth)
 
 
 class WebHealth(HealthMonitor):
@@ -218,19 +218,20 @@ def sync_user(user, members, source, store, connect, api_key, now, reread=False)
     store.save_result(user, status, upcoming(events),
                       None if calendar.failures else calendar.items, reread=not calendar.reused)
     store.clear_quiet(user)
-    return status, list(texts(user, store, messages))
+    return status, list(texts(user, store, messages)) if user.webhook_url else []
 
 
 def texts(user, store, messages):
+    """本文と、送信の結果を記録する「もうすぐ開始」の (配信の ID, 開始時刻) を返す"""
     added = [video_id for kind, video_id in messages if kind == 'added']
     if user.quiet and added:
-        yield f'【通知】推しの配信を{len(added)}件、カレンダーに追加しました'
+        yield f'【通知】推しの配信を{len(added)}件、カレンダーに追加しました', None
     for (kind, video_id), (start_at, text) in messages.items():
         if kind == 'added' and user.quiet:
             continue
         if kind == 'soon' and not store.claim_soon(user.id, video_id, start_at):
             continue
-        yield text
+        yield text, (video_id, start_at) if kind == 'soon' else None
 
 
 def upcoming(events):
