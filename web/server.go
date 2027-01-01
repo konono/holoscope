@@ -45,6 +45,16 @@ type Server struct {
 	box    *Box
 	// calendarLock は、二重送信でカレンダーが2つ作られるのを防ぐ
 	calendarLock sync.Mutex
+
+	members  []Member
+	discord  *http.Client
+	testLock sync.Mutex
+	lastTest map[int64]time.Time
+}
+
+func NewServer(config *Config, store *Store, google *Google, box *Box, members []Member) *Server {
+	return &Server{config: config, store: store, google: google, box: box, members: members,
+		discord: newDiscordClient(), lastTest: map[int64]time.Time{}}
 }
 
 // pendingLogin は、Google へ移動してから戻るまでの間だけ、暗号化した Cookie に入れて持つ
@@ -74,7 +84,7 @@ func (s *Server) Handler() http.Handler {
 	csrf.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "cross-origin request denied", http.StatusForbidden)
 	}))
-	e.Use(logRequests, securityHeaders, echo.WrapMiddleware(csrf.Handler))
+	e.Use(logRequests, securityHeaders, limitBody, echo.WrapMiddleware(csrf.Handler))
 
 	e.StaticFS("/", echo.MustSubFS(staticFiles, "static"))
 	e.GET("/", s.home)
@@ -85,6 +95,13 @@ func (s *Server) Handler() http.Handler {
 
 	member := e.Group("", s.requireUser)
 	member.POST("/calendar", s.createCalendar)
+	member.GET("/favorites", s.favorites)
+	member.POST("/favorites", s.saveFavorites)
+	member.GET("/notifications", s.notifications)
+	member.POST("/notifications", s.saveNotify)
+	member.POST("/notifications/webhook", s.saveWebhook)
+	member.POST("/notifications/webhook/remove", s.removeWebhook)
+	member.POST("/notifications/test", s.testWebhook)
 	member.GET("/account/delete", s.confirmDelete)
 	member.POST("/account/delete", s.deleteAccount)
 	return e
@@ -105,7 +122,17 @@ func (s *Server) home(c *echo.Context) error {
 	if u == nil {
 		return c.Render(http.StatusOK, "welcome.html", page{Title: "推しの配信予定をカレンダーに"})
 	}
-	return c.Render(http.StatusOK, "home.html", page{Title: "ホーム", User: u})
+	return s.renderHome(c, http.StatusOK, page{User: u})
+}
+
+func (s *Server) renderHome(c *echo.Context, status int, p page) error {
+	v, err := s.store.Settings(c.Request().Context(), p.User.ID)
+	if err != nil {
+		return err
+	}
+	p.Title = "ホーム"
+	return c.Render(status, "home.html", settingsPage{page: p, Settings: v, Members: s.members,
+		Notice: notices[c.QueryParam("done")]})
 }
 
 func (s *Server) login(c *echo.Context) error {
@@ -221,11 +248,11 @@ func (s *Server) createCalendar(c *echo.Context) error {
 	u := c.Get("user").(*User)
 	err := s.ensureCalendar(c.Request().Context(), u)
 	if errors.Is(err, errDisconnected) {
-		return c.Render(http.StatusConflict, "home.html", page{Title: "ホーム", User: u, Reconnect: true})
+		return s.renderHome(c, http.StatusConflict, page{User: u, Reconnect: true})
 	}
 	if err != nil {
 		slog.Error("could not create a calendar", "user", u.ID, "error", err)
-		return c.Render(http.StatusBadGateway, "home.html", page{Title: "ホーム", User: u,
+		return s.renderHome(c, http.StatusBadGateway, page{User: u,
 			Message: "カレンダーを作成できませんでした。時間をおいてもう一度お試しください。"})
 	}
 	return c.Redirect(http.StatusSeeOther, "/")
@@ -345,11 +372,19 @@ func logRequests(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
+func limitBody(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		r := c.Request()
+		r.Body = http.MaxBytesReader(c.Response(), r.Body, 64<<10)
+		return next(c)
+	}
+}
+
 func securityHeaders(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		h := c.Response().Header()
 		h.Set("Content-Security-Policy",
-			"default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+			"default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")

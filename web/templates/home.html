@@ -1,6 +1,22 @@
 {{template "header" .}}
 <h1>ホーム</h1>
 {{with .Message}}<p class="alert" role="alert">{{.}}</p>{{end}}
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+<section>
+  <h2>推し</h2>
+  {{if .Settings.Favorites}}
+  <ul class="names">{{range .Members}}{{if index $.Settings.Favorites .ChannelID}}<li>{{.Name}}</li>{{end}}{{end}}</ul>
+  <p><a class="button secondary" href="/favorites">推しを変更</a></p>
+  {{else}}
+  <p>まだ選ばれていません。</p>
+  <p><a class="button" href="/favorites">推しを選ぶ</a></p>
+  {{end}}
+</section>
+<section>
+  <h2>Discord通知</h2>
+  <p>{{if .Settings.HasWebhook}}通知先を登録済みです。{{else}}通知先は登録されていません（任意）。{{end}}</p>
+  <p><a class="button secondary" href="/notifications">通知を設定</a></p>
+</section>
 <section>
   <h2>カレンダー</h2>
   {{if .Reconnect}}

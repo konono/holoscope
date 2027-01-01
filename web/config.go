@@ -14,6 +14,7 @@ type Config struct {
 	BaseURL       *url.URL
 	Listen        string
 	DatabasePath  string
+	MembersFile   string
 	ClientID      string
 	ClientSecret  string
 	EncryptionKey []byte
@@ -41,6 +42,7 @@ func LoadConfig() (*Config, error) {
 	c := &Config{
 		Listen:       optional("LISTEN", "127.0.0.1:8080"),
 		DatabasePath: optional("DATABASE_PATH", "data/hololine.db"),
+		MembersFile:  optional("MEMBERS_FILE", "../holoscope/members.toml"),
 		ClientID:     required("GOOGLE_CLIENT_ID"),
 		ClientSecret: required("GOOGLE_CLIENT_SECRET"),
 	}

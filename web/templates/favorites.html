@@ -1,0 +1,13 @@
+{{template "header" .}}
+<h1>推しを選ぶ</h1>
+<p>選んだ推しの配信と、タイトルや概要欄に推しが載っているコラボ配信が対象です。</p>
+<form method="post" action="/favorites">
+  <p class="filter" hidden><label for="filter">名前で絞り込む</label><input type="search" id="filter" autocomplete="off"></p>
+  <div class="members">
+    {{range .Members}}<label><input type="checkbox" name="channel" value="{{.ChannelID}}"{{if index $.Settings.Favorites .ChannelID}} checked{{end}}> {{.Name}}</label>
+    {{end}}
+  </div>
+  <p class="actions sticky"><button class="button">保存する</button> <a href="/">やめる</a></p>
+</form>
+<script src="/filter.js"></script>
+{{template "footer" .}}

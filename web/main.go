@@ -24,6 +24,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	members, err := LoadMembers(config.MembersFile)
+	if err != nil {
+		return err
+	}
 	box, err := NewBox(config.EncryptionKey)
 	if err != nil {
 		return err
@@ -34,7 +38,7 @@ func run() error {
 	}
 	defer store.Close()
 
-	app := &Server{config: config, store: store, google: NewGoogle(config, googleEndpoints), box: box}
+	app := NewServer(config, store, NewGoogle(config, googleEndpoints), box, members)
 	server := &http.Server{
 		Addr:              config.Listen,
 		Handler:           app.Handler(),
