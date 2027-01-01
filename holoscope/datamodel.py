@@ -170,6 +170,7 @@ class GeneralConfiguration:
     logfile: Optional[str] = None
     importer_plugin: Optional[str] = 'holodule'
     exporter_plugin: Optional[str] = 'google_calendar'
+    dry_run: bool = False
 
 
 @dataclass
@@ -191,8 +192,10 @@ class YoutubeConfiguration:
 
 
 @dataclass
-class LineConfiguration:
-    line_channel_access_token: str
+class DiscordConfiguration:
+    webhook_url: Optional[str] = None
+    # 異常通知の送り先。省略時は webhook_url を使う
+    alert_webhook_url: Optional[str] = None
 
 
 @dataclass
@@ -202,4 +205,4 @@ class Configuration:
     holodule: Optional[HoloduleConfiguration] = None
     google_calendar: Optional[GoogleCalendarConfiguration] = None
     youtube: Optional[YoutubeConfiguration] = None
-    line: Optional[LineConfiguration] = None
+    discord: Optional[DiscordConfiguration] = None

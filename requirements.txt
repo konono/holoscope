@@ -1,5 +1,4 @@
 arrow
-beautifulsoup4
 boto3
 cachetools
 certifi
@@ -14,7 +13,6 @@ googleapis-common-protos
 httplib2
 icalendar
 idna
-line-bot-sdk
 oauthlib
 protobuf
 pyasn1

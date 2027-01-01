@@ -1,51 +1,41 @@
-[tool.poetry]
-name = "holoscope"
-version = "0.1.0"
-description = ""
-authors = ["konono <kono@kononet.net>"]
-license = "MIT"
-readme = "README.md"
-
-[tool.poetry.dependencies]
-python = "^3.13"
-arrow = "*"
-cachetools = "*"
-certifi = "*"
-charset-normalizer = "*"
-google-api-core = "*"
-google-api-python-client = "*"
-google-auth-httplib2 = "*"
-google-auth-oauthlib = "*"
-google-auth = "*"
-googleapis-common-protos = "*"
-httplib2 = "*"
-idna = "*"
-oauthlib = "*"
-protobuf = "*"
-pyasn1-modules = "*"
-pyasn1 = "*"
-pyparsing = "*"
-python-dateutil = "*"
-requests-oauthlib = "*"
-requests = "*"
-rsa = "*"
-six = "*"
-uritemplate = "*"
-urllib3 = "*"
-toml = "*"
-dacite = "*"
-boto3 = "*"
-beautifulsoup4 = "*"
-
-
-[tool.poetry.group.dev.dependencies]
-pre-commit = "*"
-tox = "*"
 [project]
 name = "holoscope"
 version = "0.1.0"
-requires-python = ">=3.13"
+description = "hololive schedule export to calendar"
+authors = [{ name = "konono", email = "kono@kononet.net" }]
+readme = "README.md"
+license = { text = "MIT" }
+# Upper bound matches the AWS Lambda runtime (python3.13).
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "arrow",
+    "boto3",
+    "dacite",
+    "google-api-python-client",
+    "google-auth",
+    "google-auth-oauthlib",
+    "icalendar",
+    "requests",
+    "toml",
+]
 
-[build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+[dependency-groups]
+dev = [
+    "pre-commit",
+    "pytest",
+    "ruff",
+]
+
+[tool.uv]
+# Run from the source tree; Lambda packaging copies holoscope/ directly.
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 108
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]

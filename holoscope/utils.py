@@ -3,7 +3,6 @@
 
 import arrow
 import boto3
-import json
 import logging
 import os.path
 import socket
@@ -20,10 +19,6 @@ from googleapiclient.errors import HttpError
 
 from icalendar import Calendar
 from icalendar import Event
-
-from linebot.exceptions import LineBotApiError
-from linebot import LineBotApi
-from linebot.models import TextSendMessage
 
 
 log = logging.getLogger(__name__)
@@ -61,6 +56,14 @@ def create_event_dateTime(live_event, time_format):
         end_dateTime = end_time.format(time_format) + 'Z'
 
     return start_dateTime, end_dateTime
+
+
+def create_message(live_event):
+    start_dateTime, _ = create_event_dateTime(live_event, LINEFORMAT)
+    return (f'タイトル: {create_title(live_event)}\n'
+            f'チャンネル: {live_event.channel_title}\n'
+            f'開始時刻: {start_dateTime}\n'
+            f'配信URL: https://www.youtube.com/watch?v={live_event.id}')
 
 
 class YoutubeUtils():
@@ -101,15 +104,24 @@ class YoutubeUtils():
 class GoogleCalendarUtils:
     def __init__(self, config):
         self.calendar_id = config.google_calendar.calendar_id
+        self.enable_actual_end_time = config.google_calendar.enable_actual_end_time
         token_manager = TokenManager(config, token_type='google_calendar')
         self.calendar_service = build(
             CALENDAR_API_SERVICE_NAME,
             CALENDAR_API_VERSION,
             credentials=token_manager._get_token())
 
+    def get_period(self, live_event):
+        """カレンダーに登録する開始・終了時刻を返す"""
+        start = live_event.actual_start_time or live_event.scheduled_start_time
+        end = start.shift(hours=1)
+        if self.enable_actual_end_time and live_event.actual_end_time:
+            end = live_event.actual_end_time
+        return start, end
+
     def _create_event_data(self, live_event):
         title = create_title(live_event)
-        start_dateTime, end_dateTime = create_event_dateTime(live_event, ISO861FORMAT)
+        start_dateTime, end_dateTime = (t.format(ISO861FORMAT) + 'Z' for t in self.get_period(live_event))
         # 予定のタイトル
         summary = f'{title}'
         description = textwrap.dedent(f'''
@@ -160,7 +172,7 @@ class GoogleCalendarUtils:
                     calendarId=self.calendar_id, body=body).execute()
             log.info(f'[{live_event.id}]: Event created {created_event.get("htmlLink")}')
         except HttpError as error:
-            log.info(f'An error occurred: {error}')
+            log.error(f'An error occurred: {error}')
             created_event = None
         return created_event
 
@@ -172,67 +184,46 @@ class GoogleCalendarUtils:
             log.info(f'[{live_event.id}]: Event updated {live_event.title}')
             log.info(f'[{live_event.id}]: Event updated url is {updated_event.get("htmlLink")}')
         except HttpError as error:
-            log.info(f'An error occurred: {error}')
+            log.error(f'An error occurred: {error}')
             updated_event = None
         return updated_event
 
-    def delete_event(self, event_id, live_event):
+    def delete_event(self, event) -> bool:
         try:
-            deleted_event = self.calendar_service.events().delete(
-                    calendarId=self.calendar_id, eventId=event_id).execute()
-            log.info(f'[{live_event.id}]: Event deleted {live_event.title}')
-            log.info(f'[{live_event.id}]: Event deleted url is {deleted_event.get("htmlLink")}')
+            self.calendar_service.events().delete(
+                calendarId=self.calendar_id, eventId=event.id).execute()
         except HttpError as error:
-            log.info(f'An error occurred: {error}')
-            deleted_event = None
-        return deleted_event
+            log.error(f'An error occurred: {error}')
+            return False
+        log.info(f'[{event.video_id}]: Event deleted {event.title}')
+        return True
 
     def get_events(self, past: int = PAST, future: int = FUTURE) -> list:
-        # 指定されたカレンダーからeventを取得
-        events = []
+        """このアプリが登録した予定を取得する。
+
+        取得に失敗した場合、空リストを返すと予定を重複登録してしまうため例外を送出する。
+        """
         now = arrow.utcnow()
-        past = now.shift(days=-past).format(ISO861FORMAT) + 'Z'
-        future = now.shift(days=future).format(ISO861FORMAT) + 'Z'
-        try:
-            # Call the Calendar API
-            responses = self.calendar_service.events().list(calendarId=self.calendar_id,
-                                                            timeMin=(past),
-                                                            timeMax=(future),
-                                                            maxResults=250, singleEvents=True,
-                                                            orderBy='startTime').execute()
-            responses = responses.get('items', [])
-            if not responses:
-                log.error('Upcomming events was not found.')
-                return events
-            log.debug('CALENDAR EVENT JSON DUMP')
-            log.debug(json.dumps(responses))
-            for resp in responses:
-                events.append(GCalEvent(resp))
-                if(events[-1].scheduled_start_time.to(TZ) > arrow.utcnow().to(TZ)):
-                    log.info(f'Schedule found {events[-1].title}.')
-            return events
-        except HttpError as error:
-            log.error(f'An error occurred: {error}.')
-
-
-class LineMessageSender:
-    def __init__(self, config):
-        self.linebot = LineBotApi(config.line.line_channel_access_token)
-
-    def create_message_data(self, live_event):
-        title = create_title(live_event)
-        start_dateTime, end_dateTime = create_event_dateTime(live_event, LINEFORMAT)
-        line_message = f'タイトル: {title}\n'\
-                       f'チャンネル: {live_event.channel_title}\n'\
-                       f'開始時刻: {start_dateTime}\n'\
-                       f'配信URL: https://www.youtube.com/watch?v={live_event.id}'
-        return line_message
-
-    def broadcast_message(self, line_message):
-        try:
-            self.linebot.broadcast(TextSendMessage(text=line_message))
-        except LineBotApiError as e:
-            log.error(f'LineBotApiError: {e}.')
+        params = {
+            'calendarId': self.calendar_id,
+            'timeMin': now.shift(days=-past).format(ISO861FORMAT) + 'Z',
+            'timeMax': now.shift(days=future).format(ISO861FORMAT) + 'Z',
+            'maxResults': 250,
+            'singleEvents': True,
+            'orderBy': 'startTime',
+        }
+        items = []
+        while True:
+            response = self.calendar_service.events().list(**params).execute()
+            items += response.get('items', [])
+            if not response.get('nextPageToken'):
+                break
+            params['pageToken'] = response['nextPageToken']
+        # 手動で登録された予定は対象外
+        events = [GCalEvent(item) for item in items
+                  if 'video_id' in item.get('extendedProperties', {}).get('private', {})]
+        log.info(f'{len(events)} events found in the calendar.')
+        return events
 
 
 class S3Utils:
