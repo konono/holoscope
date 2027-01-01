@@ -30,6 +30,21 @@ mise run dry-run
 | `mise run auth` | Google カレンダーの認証をやり直す。Google Cloud で取得した `credentials.json` が必要 |
 | `mise run start` | 本番実行。Google Calendar と DynamoDB に書き込む (DynamoDB を使う場合は `AWS_PROFILE` を指定) |
 
+### Web版 (開発中)
+
+`web/` は、Google でログインして専用のカレンダーを作り、推しを Web で管理するためのアプリです (Go + Echo)。
+Lambda 版とは独立していて、`holoscope/` のコードや設定には影響しません。今はログイン、カレンダーの作成、退会までできます。
+
+1. Lambda 版とは別の Google Cloud プロジェクトを作り、Google Calendar API を有効にする
+2. 「ウェブ アプリケーション」の OAuth クライアントを作り、リダイレクト URI に `http://localhost:8080/auth/callback` を登録する
+3. 次を実行し、`web/.env` にクライアント ID、シークレット、利用する人のメールアドレスを書く
+
+```
+mise run web-init   # 暗号化キー入りの web/.env を作る
+mise run web        # http://localhost:8080 で起動
+mise run web-test   # テスト
+```
+
 ### アーキテクチャー
 
 このアプリの構成要素は大まかに以下の3つです。

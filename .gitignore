@@ -28,3 +28,5 @@ terraform/lambda/build
 terraform/lambda/lambda/
 procedure
 tfplan
+web/.env
+web/data/

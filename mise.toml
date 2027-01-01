@@ -1,5 +1,6 @@
 [tools]
 uv = "latest"
+go = "1.27"
 
 [env]
 UV_PROJECT_ENVIRONMENT = ".venv"
@@ -50,3 +51,38 @@ terraform plan -input=false -out=tfplan
 description = "Apply the plan created by `mise run plan`"
 dir = "deploy_scripts/me/lambda"
 run = "terraform apply -input=false tfplan"
+
+[tasks.web-init]
+description = "Create web/.env with a new encryption key (never overwrites)"
+dir = "web"
+run = """
+set -eu
+if [ -e .env ]; then echo "web/.env already exists"; exit 0; fi
+umask 077
+key=$(openssl rand -base64 32)
+while IFS= read -r line; do
+  if [ "$line" = "ENCRYPTION_KEY=" ]; then line="ENCRYPTION_KEY=$key"; fi
+  printf '%s\\n' "$line"
+done < .env.example > .env
+echo "Created web/.env. Fill in GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and ALLOWED_EMAILS."
+"""
+
+[tasks.web]
+description = "Run the web app on http://localhost:8080"
+dir = "web"
+run = """
+set -a
+. ./.env
+set +a
+exec go run .
+"""
+
+[tasks.web-test]
+description = "Check and test the web app"
+dir = "web"
+run = """
+set -eu
+test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+go vet ./...
+go test -race ./...
+"""

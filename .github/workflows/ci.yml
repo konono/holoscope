@@ -20,3 +20,4 @@ jobs:
       - run: uv sync --locked
       - run: mise run lint
       - run: mise run test
+      - run: mise run web-test

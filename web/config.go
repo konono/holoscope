@@ -1,0 +1,92 @@
+package main
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+)
+
+// Config はすべて環境変数から読む。コンテナの実行環境を問わず同じ方法で設定できるようにする
+type Config struct {
+	BaseURL       *url.URL
+	Listen        string
+	DatabasePath  string
+	ClientID      string
+	ClientSecret  string
+	EncryptionKey []byte
+	// AllowedEmails が空の場合は誰も登録できない。AllowAll なら誰でも登録できる
+	AllowedEmails map[string]bool
+	AllowAll      bool
+}
+
+func LoadConfig() (*Config, error) {
+	var errs []error
+	required := func(name string) string {
+		value := os.Getenv(name)
+		if value == "" {
+			errs = append(errs, fmt.Errorf("%s is not set", name))
+		}
+		return value
+	}
+	optional := func(name, fallback string) string {
+		if value := os.Getenv(name); value != "" {
+			return value
+		}
+		return fallback
+	}
+
+	c := &Config{
+		Listen:       optional("LISTEN", "127.0.0.1:8080"),
+		DatabasePath: optional("DATABASE_PATH", "data/hololine.db"),
+		ClientID:     required("GOOGLE_CLIENT_ID"),
+		ClientSecret: required("GOOGLE_CLIENT_SECRET"),
+	}
+
+	var err error
+	if c.BaseURL, err = parseBaseURL(optional("BASE_URL", "http://localhost:8080")); err != nil {
+		errs = append(errs, err)
+	}
+	if key := required("ENCRYPTION_KEY"); key != "" {
+		// 値がログに出ないよう、元のエラーは含めない
+		c.EncryptionKey, err = base64.StdEncoding.DecodeString(key)
+		if err != nil || len(c.EncryptionKey) != 32 {
+			errs = append(errs, errors.New("ENCRYPTION_KEY must be 32 bytes encoded in base64"))
+		}
+	}
+	c.AllowedEmails, c.AllowAll = parseAllowedEmails(required("ALLOWED_EMAILS"))
+	return c, errors.Join(errs...)
+}
+
+func parseBaseURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimRight(raw, "/"))
+	if err != nil || u.Host == "" || u.Path != "" {
+		return nil, errors.New("BASE_URL must look like https://example.com")
+	}
+	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
+		return nil, errors.New("BASE_URL must use https unless it is localhost")
+	}
+	return u, nil
+}
+
+func parseAllowedEmails(raw string) (emails map[string]bool, all bool) {
+	emails = map[string]bool{}
+	for _, email := range strings.Split(raw, ",") {
+		email = strings.ToLower(strings.TrimSpace(email))
+		if email == "*" {
+			all = true
+		} else if email != "" {
+			emails[email] = true
+		}
+	}
+	return emails, all
+}
+
+func (c *Config) Allowed(email string) bool {
+	return c.AllowAll || c.AllowedEmails[strings.ToLower(email)]
+}
+
+func (c *Config) Secure() bool { return c.BaseURL.Scheme == "https" }

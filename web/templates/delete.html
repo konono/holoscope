@@ -1,0 +1,15 @@
+{{template "header" .}}
+<h1>退会</h1>
+{{with .Message}}<p class="alert" role="alert">{{.}}</p>{{end}}
+<p>保存している情報をすべて削除し、Googleとの連携を解除します。元には戻せません。</p>
+<form method="post" action="/account/delete">
+  {{if .User.CalendarID}}
+  <fieldset>
+    <legend>「ホロライブ配信予定」カレンダー</legend>
+    <label><input type="radio" name="calendar" value="keep" checked> 残す（今後は更新されません）</label>
+    <label><input type="radio" name="calendar" value="delete"> 予定ごと削除する</label>
+  </fieldset>
+  {{end}}
+  <p class="actions"><button class="button danger">退会する</button> <a href="/">やめる</a></p>
+</form>
+{{template "footer" .}}

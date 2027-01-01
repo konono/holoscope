@@ -1,0 +1,358 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"database/sql"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"io"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/labstack/echo/v5"
+	"golang.org/x/oauth2"
+)
+
+const (
+	sessionCookie = "hololine_session"
+	loginCookie   = "hololine_login"
+	loginLifetime = 10 * time.Minute
+)
+
+//go:embed templates/*.html
+var templateFiles embed.FS
+
+//go:embed static
+var staticFiles embed.FS
+
+type renderer struct{ templates *template.Template }
+
+func (r renderer) Render(_ *echo.Context, w io.Writer, name string, data any) error {
+	return r.templates.ExecuteTemplate(w, name, data)
+}
+
+type Server struct {
+	config *Config
+	store  *Store
+	google *Google
+	box    *Box
+	// calendarLock は、二重送信でカレンダーが2つ作られるのを防ぐ
+	calendarLock sync.Mutex
+}
+
+// pendingLogin は、Google へ移動してから戻るまでの間だけ、暗号化した Cookie に入れて持つ
+type pendingLogin struct {
+	State, Nonce, Verifier string
+	Consent                bool
+	Expires                int64
+}
+
+type page struct {
+	Title   string
+	User    *User
+	Message string
+	// Reconnect が true なら、Google への再接続を案内する
+	Reconnect bool
+}
+
+func (s *Server) Handler() http.Handler {
+	e := echo.New()
+	e.Renderer = renderer{template.Must(template.ParseFS(templateFiles, "templates/*.html"))}
+	e.HTTPErrorHandler = s.handleError
+
+	csrf := http.NewCrossOriginProtection()
+	if err := csrf.AddTrustedOrigin(s.config.BaseURL.String()); err != nil {
+		panic(err) // BASE_URL は LoadConfig で検証済み
+	}
+	csrf.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "cross-origin request denied", http.StatusForbidden)
+	}))
+	e.Use(logRequests, securityHeaders, echo.WrapMiddleware(csrf.Handler))
+
+	e.StaticFS("/", echo.MustSubFS(staticFiles, "static"))
+	e.GET("/", s.home)
+	e.GET("/healthz", s.health)
+	e.GET("/login", s.login)
+	e.GET("/auth/callback", s.callback)
+	e.POST("/logout", s.logout)
+
+	member := e.Group("", s.requireUser)
+	member.POST("/calendar", s.createCalendar)
+	member.GET("/account/delete", s.confirmDelete)
+	member.POST("/account/delete", s.deleteAccount)
+	return e
+}
+
+func (s *Server) health(c *echo.Context) error {
+	if err := s.store.Ping(c.Request().Context()); err != nil {
+		return err
+	}
+	return c.String(http.StatusOK, "ok")
+}
+
+func (s *Server) home(c *echo.Context) error {
+	u, err := s.currentUser(c)
+	if err != nil {
+		return err
+	}
+	if u == nil {
+		return c.Render(http.StatusOK, "welcome.html", page{Title: "推しの配信予定をカレンダーに"})
+	}
+	return c.Render(http.StatusOK, "home.html", page{Title: "ホーム", User: u})
+}
+
+func (s *Server) login(c *echo.Context) error {
+	return s.redirectToGoogle(c, c.QueryParam("consent") == "1")
+}
+
+func (s *Server) redirectToGoogle(c *echo.Context, consent bool) error {
+	login := pendingLogin{rand.Text(), rand.Text(), oauth2.GenerateVerifier(), consent,
+		time.Now().Add(loginLifetime).Unix()}
+	encoded, err := json.Marshal(login)
+	if err != nil {
+		return err
+	}
+	s.setCookie(c, loginCookie, base64.RawURLEncoding.EncodeToString(s.box.Seal(encoded, loginCookie)), loginLifetime)
+	return c.Redirect(http.StatusSeeOther, s.google.LoginURL(login.State, login.Nonce, login.Verifier, consent))
+}
+
+func (s *Server) readLogin(c *echo.Context) (*pendingLogin, error) {
+	cookie, err := c.Cookie(loginCookie)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := base64.RawURLEncoding.DecodeString(cookie.Value)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := s.box.Open(sealed, loginCookie)
+	if err != nil {
+		return nil, err
+	}
+	login := &pendingLogin{}
+	if err := json.Unmarshal(encoded, login); err != nil {
+		return nil, err
+	}
+	if time.Now().Unix() >= login.Expires {
+		return nil, errors.New("login expired")
+	}
+	return login, nil
+}
+
+func (s *Server) callback(c *echo.Context) error {
+	ctx := c.Request().Context()
+	login, err := s.readLogin(c)
+	s.setCookie(c, loginCookie, "", -time.Second)
+	if err != nil || subtle.ConstantTimeCompare([]byte(c.QueryParam("state")), []byte(login.State)) != 1 {
+		return s.message(c, http.StatusBadRequest, "ログインの有効期限が切れました。もう一度お試しください。")
+	}
+	if c.QueryParam("error") != "" {
+		return s.message(c, http.StatusOK, "ログインをキャンセルしました。")
+	}
+
+	id, err := s.google.Exchange(ctx, c.QueryParam("code"), login.Nonce, login.Verifier)
+	if errors.Is(err, errCalendarScope) {
+		return s.message(c, http.StatusForbidden,
+			"カレンダーの利用が許可されていません。もう一度ログインし、カレンダーの項目にチェックを入れてください。")
+	}
+	if err != nil {
+		slog.Warn("login failed", "error", err)
+		return s.message(c, http.StatusBadGateway, "Googleでのログインに失敗しました。もう一度お試しください。")
+	}
+	if !s.config.Allowed(id.Email) {
+		// 使わない許可を Google 側に残さない
+		if err := s.google.Revoke(ctx, id.AccessToken); err != nil {
+			slog.Warn("could not revoke an uninvited login", "error", err)
+		}
+		return s.message(c, http.StatusForbidden, "このアカウントはまだ招待されていません。")
+	}
+
+	u, err := s.store.SaveLogin(ctx, id.Sub, id.Email, id.RefreshToken)
+	if errors.Is(err, sql.ErrNoRows) {
+		// 過去に許可済みだと refresh token は返らない。同意画面を出して再発行させる
+		if login.Consent {
+			return s.message(c, http.StatusBadGateway, "Googleから必要な情報を受け取れませんでした。もう一度お試しください。")
+		}
+		return s.redirectToGoogle(c, true)
+	}
+	if err != nil {
+		return err
+	}
+	token := rand.Text()
+	if err := s.store.CreateSession(ctx, token, u.ID); err != nil {
+		return err
+	}
+	s.setCookie(c, sessionCookie, token, sessionLifetime)
+	if err := s.ensureCalendar(ctx, u); err != nil {
+		// ログインは成立しているため、ホームに出るボタンからやり直せる
+		slog.Error("could not create a calendar", "user", u.ID, "error", err)
+	}
+	return c.Redirect(http.StatusSeeOther, "/")
+}
+
+func (s *Server) ensureCalendar(ctx context.Context, u *User) error {
+	s.calendarLock.Lock()
+	defer s.calendarLock.Unlock()
+	// 待っている間に、別のリクエストが作り終えている場合がある
+	calendarID, err := s.store.CalendarID(ctx, u.ID)
+	if err != nil || calendarID != "" {
+		return err
+	}
+	refreshToken, err := s.store.RefreshToken(ctx, u)
+	if err != nil {
+		return err
+	}
+	id, err := s.google.CreateCalendar(ctx, refreshToken)
+	if err != nil {
+		return err
+	}
+	// 作成後に接続が切れても、作ったカレンダーの ID は必ず保存する
+	return s.store.SetCalendarID(context.WithoutCancel(ctx), u.ID, id)
+}
+
+func (s *Server) createCalendar(c *echo.Context) error {
+	u := c.Get("user").(*User)
+	err := s.ensureCalendar(c.Request().Context(), u)
+	if errors.Is(err, errDisconnected) {
+		return c.Render(http.StatusConflict, "home.html", page{Title: "ホーム", User: u, Reconnect: true})
+	}
+	if err != nil {
+		slog.Error("could not create a calendar", "user", u.ID, "error", err)
+		return c.Render(http.StatusBadGateway, "home.html", page{Title: "ホーム", User: u,
+			Message: "カレンダーを作成できませんでした。時間をおいてもう一度お試しください。"})
+	}
+	return c.Redirect(http.StatusSeeOther, "/")
+}
+
+func (s *Server) confirmDelete(c *echo.Context) error {
+	return c.Render(http.StatusOK, "delete.html", page{Title: "退会", User: c.Get("user").(*User)})
+}
+
+func (s *Server) deleteAccount(c *echo.Context) error {
+	ctx, u := c.Request().Context(), c.Get("user").(*User)
+	refreshToken, err := s.store.RefreshToken(ctx, u)
+	if err != nil {
+		return err
+	}
+	retry := func(err error) error {
+		slog.Error("could not delete an account", "user", u.ID, "error", err)
+		return c.Render(http.StatusBadGateway, "delete.html", page{Title: "退会", User: u,
+			Message: "Googleに接続できず、退会を完了できませんでした。時間をおいてもう一度お試しください。"})
+	}
+	message := "退会しました。保存していた情報を削除し、Googleとの連携を解除しました。"
+	if c.FormValue("calendar") == "delete" && u.CalendarID != "" {
+		err := s.google.DeleteCalendar(ctx, refreshToken, u.CalendarID)
+		if errors.Is(err, errDisconnected) {
+			message = "退会しました。Googleとの連携がすでに切れていたため、カレンダーは削除できませんでした。Googleカレンダーから削除してください。"
+		} else if err != nil {
+			return retry(err)
+		}
+	}
+	if err := s.google.Revoke(ctx, refreshToken); err != nil {
+		return retry(err)
+	}
+	if err := s.store.DeleteUser(context.WithoutCancel(ctx), u.ID); err != nil {
+		return err
+	}
+	s.setCookie(c, sessionCookie, "", -time.Second)
+	return s.message(c, http.StatusOK, message)
+}
+
+func (s *Server) logout(c *echo.Context) error {
+	if cookie, err := c.Cookie(sessionCookie); err == nil {
+		if err := s.store.DeleteSession(c.Request().Context(), cookie.Value); err != nil {
+			return err
+		}
+	}
+	s.setCookie(c, sessionCookie, "", -time.Second)
+	return c.Redirect(http.StatusSeeOther, "/")
+}
+
+// currentUser は、ログインしていないか、招待が取り消されていれば nil を返す
+func (s *Server) currentUser(c *echo.Context) (*User, error) {
+	cookie, err := c.Cookie(sessionCookie)
+	if err != nil {
+		return nil, nil
+	}
+	u, err := s.store.SessionUser(c.Request().Context(), cookie.Value)
+	if err != nil || u == nil || !s.config.Allowed(u.Email) {
+		return nil, err
+	}
+	return u, nil
+}
+
+func (s *Server) requireUser(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		u, err := s.currentUser(c)
+		if err != nil {
+			return err
+		}
+		if u == nil {
+			return c.Redirect(http.StatusSeeOther, "/")
+		}
+		c.Set("user", u)
+		return next(c)
+	}
+}
+
+func (s *Server) setCookie(c *echo.Context, name, value string, lifetime time.Duration) {
+	c.SetCookie(&http.Cookie{
+		Name: name, Value: value, Path: "/", MaxAge: int(lifetime.Seconds()),
+		HttpOnly: true, Secure: s.config.Secure(),
+		// Google から戻る時にも送る必要があるため、Strict にはできない
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) message(c *echo.Context, status int, text string) error {
+	return c.Render(status, "message.html", page{Title: "お知らせ", Message: text})
+}
+
+func (s *Server) handleError(c *echo.Context, err error) {
+	resp, status := echo.ResolveResponseStatus(c.Response(), err)
+	if resp != nil && resp.Committed {
+		return
+	}
+	text := "問題が発生しました。時間をおいてもう一度お試しください。"
+	if status < http.StatusInternalServerError {
+		text = "ページが見つからないか、表示できません。"
+	} else {
+		slog.Error("request failed", "path", c.Request().URL.Path, "error", err)
+	}
+	if err := s.message(c, status, text); err != nil {
+		slog.Error("could not render an error page", "error", err)
+	}
+}
+
+// logRequests は、認証コードを含むクエリ文字列を記録しない
+func logRequests(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		start := time.Now()
+		err := next(c)
+		if path := c.Request().URL.Path; path != "/healthz" {
+			_, status := echo.ResolveResponseStatus(c.Response(), err)
+			slog.Info("request", "method", c.Request().Method, "path", path, "status", status,
+				"ms", time.Since(start).Milliseconds())
+		}
+		return err
+	}
+}
+
+func securityHeaders(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		h := c.Response().Header()
+		h.Set("Content-Security-Policy",
+			"default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Cache-Control", "no-store")
+		return next(c)
+	}
+}

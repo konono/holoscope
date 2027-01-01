@@ -1,0 +1,18 @@
+{{template "header" .}}
+<h1>ホーム</h1>
+{{with .Message}}<p class="alert" role="alert">{{.}}</p>{{end}}
+<section>
+  <h2>カレンダー</h2>
+  {{if .Reconnect}}
+  <p class="alert" role="alert">Googleとの連携が切れています。もう一度接続してください。</p>
+  <p><a class="button" href="/login?consent=1">Googleに再接続</a></p>
+  {{else if .User.CalendarID}}
+  <p>Googleカレンダーに「ホロライブ配信予定」を作成しました。</p>
+  <p><a class="button secondary" href="https://calendar.google.com/calendar/" rel="noreferrer">Googleカレンダーを開く</a></p>
+  {{else}}
+  <p>配信予定を入れるカレンダーが、まだ作成されていません。</p>
+  <form method="post" action="/calendar"><button class="button">カレンダーを作成</button></form>
+  {{end}}
+</section>
+<p class="note"><a href="/account/delete">退会する</a></p>
+{{template "footer" .}}
