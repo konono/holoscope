@@ -1,0 +1,180 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const sessionLifetime = 30 * 24 * time.Hour
+
+// migrations は適用済みのものを変更せず、末尾に追加する
+var migrations = []string{
+	`CREATE TABLE users (
+		id INTEGER PRIMARY KEY,
+		google_sub TEXT NOT NULL UNIQUE,
+		email TEXT NOT NULL,
+		refresh_token BLOB NOT NULL,
+		calendar_id TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL
+	) STRICT;
+	CREATE TABLE sessions (
+		token_hash BLOB PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		expires_at INTEGER NOT NULL
+	) STRICT;
+	CREATE INDEX sessions_user_id ON sessions(user_id);`,
+}
+
+type User struct {
+	ID         int64
+	GoogleSub  string
+	Email      string
+	CalendarID string
+}
+
+type Store struct {
+	db  *sql.DB
+	box *Box
+}
+
+func OpenStore(path string, box *Box) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	// WAL なども同じ権限で作られるよう、SQLite が開く前に本人だけが読めるファイルを用意する
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	file.Close()
+	// 定期実行のプロセスと同時に使うため、WAL とロック待ちを有効にする
+	dsn := "file:" + (&url.URL{Path: path}).EscapedPath() +
+		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=secure_delete(1)&_txlock=immediate"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db, box}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
+func (s *Store) migrate() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > len(migrations) {
+		return fmt.Errorf("database version %d is newer than this program", version)
+	}
+	for _, migration := range migrations[version:] {
+		if _, err := tx.Exec(migration); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func refreshTokenContext(sub string) string { return "refresh_token:" + sub }
+
+// SaveLogin は利用者を登録または更新する。refreshToken が空なら保存済みのものを使い続ける。
+// どちらもない場合は sql.ErrNoRows を返す
+func (s *Store) SaveLogin(ctx context.Context, sub, email, refreshToken string) (*User, error) {
+	if refreshToken != "" {
+		sealed := s.box.Seal([]byte(refreshToken), refreshTokenContext(sub))
+		if _, err := s.db.ExecContext(ctx, `
+			INSERT INTO users (google_sub, email, refresh_token, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (google_sub) DO UPDATE SET email = excluded.email, refresh_token = excluded.refresh_token`,
+			sub, email, sealed, time.Now().Unix()); err != nil {
+			return nil, err
+		}
+	} else if _, err := s.db.ExecContext(ctx, "UPDATE users SET email = ? WHERE google_sub = ?", email, sub); err != nil {
+		return nil, err
+	}
+	u := &User{GoogleSub: sub}
+	err := s.db.QueryRowContext(ctx, "SELECT id, email, calendar_id FROM users WHERE google_sub = ?", sub).
+		Scan(&u.ID, &u.Email, &u.CalendarID)
+	return u, err
+}
+
+func (s *Store) RefreshToken(ctx context.Context, u *User) (string, error) {
+	var sealed []byte
+	if err := s.db.QueryRowContext(ctx, "SELECT refresh_token FROM users WHERE id = ?", u.ID).Scan(&sealed); err != nil {
+		return "", err
+	}
+	token, err := s.box.Open(sealed, refreshTokenContext(u.GoogleSub))
+	return string(token), err
+}
+
+func (s *Store) CalendarID(ctx context.Context, userID int64) (id string, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT calendar_id FROM users WHERE id = ?", userID).Scan(&id)
+	return id, err
+}
+
+func (s *Store) SetCalendarID(ctx context.Context, userID int64, calendarID string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE users SET calendar_id = ? WHERE id = ?", calendarID, userID)
+	return err
+}
+
+func (s *Store) DeleteUser(ctx context.Context, userID int64) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM users WHERE id = ?", userID)
+	return err
+}
+
+// DB が漏れてもログインに使えないよう、セッションはハッシュだけを保存する
+func hashSession(token string) []byte {
+	hash := sha256.Sum256([]byte(token))
+	return hash[:]
+}
+
+func (s *Store) CreateSession(ctx context.Context, token string, userID int64) error {
+	now := time.Now()
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at <= ?", now.Unix()); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+		hashSession(token), userID, now.Add(sessionLifetime).Unix())
+	return err
+}
+
+// SessionUser は有効なセッションの利用者を返す。なければ nil を返す
+func (s *Store) SessionUser(ctx context.Context, token string) (*User, error) {
+	u := &User{}
+	err := s.db.QueryRowContext(ctx, `
+		SELECT u.id, u.google_sub, u.email, u.calendar_id FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = ? AND s.expires_at > ?`, hashSession(token), time.Now().Unix()).
+		Scan(&u.ID, &u.GoogleSub, &u.Email, &u.CalendarID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return u, err
+}
+
+func (s *Store) DeleteSession(ctx context.Context, token string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash = ?", hashSession(token))
+	return err
+}

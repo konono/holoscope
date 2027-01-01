@@ -1,0 +1,19 @@
+{{define "header"}}<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} | hololine</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/">hololine</a>
+  {{with .User}}<form method="post" action="/logout"><span>{{.Email}}</span><button class="link">ログアウト</button></form>{{end}}
+</header>
+<main>
+{{end}}
+{{define "footer"}}</main>
+</body>
+</html>
+{{end}}
