@@ -32,9 +32,28 @@ func TestBackupsAreMadeDailyAndExpire(t *testing.T) {
 	check(t, len(backups) == 7 && start.Add(24*20*time.Hour).Sub(backups[0].at) < backupLifetime, "old backups should be deleted")
 	_, err := os.Stat(other)
 	check(t, err == nil, "other files must be kept")
-	// 長く止まっていた後も、古いものを消すのは新しいものを作ってから
 	backups = keep(24 * 60 * time.Hour)
 	check(t, len(backups) == 1 && backups[0].at.Equal(start.Add(24*60*time.Hour)), "the newest backup should remain")
+}
+
+func TestExpiredBackupsAreDeletedEvenIfBackupsFail(t *testing.T) {
+	a, _, _ := memberApp(t)
+	dir, now := t.TempDir(), time.Now().UTC().Truncate(time.Second)
+	create := func(age time.Duration, suffix string) string {
+		path := filepath.Join(dir, now.Add(-age).Format(backupLayout)+suffix)
+		os.WriteFile(path, nil, 0o600)
+		return path
+	}
+	exists := func(path string) bool { _, err := os.Stat(path); return err == nil }
+	expired, recent := create(backupLifetime, backupSuffix), create(backupLifetime-time.Hour, backupSuffix)
+	// 異常終了で残ったものと、別のプロセスが作成中のもの
+	crashed, running := create(3*time.Hour, partialSuffix), create(time.Minute, partialSuffix)
+
+	a.store.Close()
+	check(t, a.store.KeepBackups(t.Context(), dir, now) != nil, "the failure should be reported")
+	check(t, !exists(expired) && exists(recent), "expired backups must be deleted")
+	check(t, !exists(crashed) && exists(running), "only abandoned partial files must be deleted")
+	check(t, a.store.KeepBackups(t.Context(), dir, now.Add(time.Hour)) != nil && !exists(recent), "the last backup also expires")
 }
 
 func TestBackupCanBeRestored(t *testing.T) {
