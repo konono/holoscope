@@ -10,35 +10,36 @@ from holoscope.notifier import DISCORD_MAX_LENGTH
 log = logging.getLogger(__name__)
 RETRIES = 3
 MAX_WAIT = 30
+SEPARATOR = '\n\n'
 
 
 def combine(messages):
-    """(本文, 印) の列を、Discord の文字数の上限に収まる (本文, 印の一覧) にまとめる"""
-    combined = []
-    for text, key in messages:
+    """(種類, 本文, 印) の列を、つなげても Discord の文字数の上限に収まる組に分ける"""
+    groups, length = [], DISCORD_MAX_LENGTH
+    for kind, text, key in messages:
         text = text[:DISCORD_MAX_LENGTH]
-        if combined and len(combined[-1][0]) + 2 + len(text) <= DISCORD_MAX_LENGTH:
-            combined[-1][0] += '\n\n' + text
-        else:
-            combined.append([text, []])
-        if key:
-            combined[-1][1].append(key)
-    return combined
+        length += len(SEPARATOR) + len(text)
+        if length > DISCORD_MAX_LENGTH:
+            groups.append([])
+            length = len(text)
+        groups[-1].append((kind, text, key))
+    return groups
 
 
-def send(webhook_url, content, limiter, active):
+def send(webhook_url, content, limiter):
     """'sent'、'failed'、送り先が Discord で削除されていたら 'gone' を返す
 
-    active は送信の直前に毎回呼ばれ、False なら送らずに 'stopped' を返す
+    content は送信の直前に毎回呼ばれ、今送ってよい本文を返す。空なら送らずに 'stopped' を返す
     """
     for attempt in range(RETRIES):
         limiter.wait()
-        if not active():
+        text = content()
+        if not text:
             return 'stopped'
         try:
             # 配信タイトルに @everyone 等が含まれてもメンションさせない
             response = requests.post(
-                webhook_url, json={'content': content, 'allowed_mentions': {'parse': []}},
+                webhook_url, json={'content': text, 'allowed_mentions': {'parse': []}},
                 timeout=(3.0, 7.5))
         except requests.RequestException as e:
             # 例外メッセージには秘密情報である Webhook URL が含まれるため、型名だけを記録する

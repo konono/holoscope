@@ -50,13 +50,21 @@ def locked(method):
 
 
 @dataclass
+class Webhook:
+    """Discord の送り先"""
+    id: int
+    url: str = field(repr=False)
+    # 送る通知の種類
+    kinds: set
+
+
+@dataclass
 class User:
     id: int
     calendar_id: str
     refresh_token: str = field(repr=False)
-    webhook_url: str | None = field(repr=False)
+    webhooks: list
     channel_ids: set
-    notify: dict
     # 推しを変えた直後は、追加された配信を1件ずつではなくまとめて通知する
     quiet: bool
     # 登録済みの予定の控え (予定の ID → 内容)。信用できない時は None
@@ -130,8 +138,27 @@ class Store:
         self.db.execute('UPDATE users SET events_until = 0 WHERE id = ?', (user_id,))
 
     @locked
-    def webhook_gone(self, user):
-        self.db.execute('UPDATE users SET webhook_failed = 1 WHERE id = ?', (user.id,))
+    def webhook_gone(self, webhook):
+        self.db.execute('UPDATE webhooks SET failed = 1 WHERE id = ?', (webhook.id,))
+
+    @locked
+    def webhooks(self, user_id):
+        """今も送ってよい、1人分の送り先を返す"""
+        return self._webhooks('user_id', user_id)
+
+    @locked
+    def webhook(self, webhook_id):
+        """送り先を返す。解除されたか、送ってはいけなければ None を返す"""
+        return next(iter(self._webhooks('webhooks.id', webhook_id)), None)
+
+    def _webhooks(self, column, value):
+        return [Webhook(
+            id=row['id'],
+            url=self._open(row['url'], f'discord_webhook:{row["google_sub"]}'),
+            kinds={kind for kind in ('added', 'changed', 'started', 'soon') if row[kind]})
+            for row in self.db.execute(f"""
+                SELECT webhooks.*, google_sub FROM webhooks JOIN users ON users.id = user_id
+                WHERE {column} = ? AND NOT failed AND {ACTIVE} ORDER BY webhooks.id""", (value,))]
 
     def _favorites(self, user_id):
         return {r['channel_id'] for r in self.db.execute(
@@ -143,15 +170,12 @@ class Store:
         if not row or not row['calendar_id']:
             return None
         sub = row['google_sub']
-        webhook = row['discord_webhook']
         return User(
             id=row['id'],
             calendar_id=row['calendar_id'],
             refresh_token=self._open(row['refresh_token'], f'refresh_token:{sub}'),
-            webhook_url=self._open(webhook, f'discord_webhook:{sub}')
-            if webhook and not row['webhook_failed'] else None,
+            webhooks=self.webhooks(user_id),
             channel_ids=self._favorites(user_id),
-            notify={kind: bool(row[f'notify_{kind}']) for kind in ('added', 'changed', 'started', 'soon')},
             quiet=bool(row['quiet']),
             events=json.loads(row['events']) if row['events_until'] > time.time() else None,
             events_until=row['events_until'])
@@ -194,41 +218,40 @@ class Store:
                             (user.id, self.owner))
 
     @locked
-    def claim_soon(self, user_id, video_id, start_at, text):
+    def claim_soon(self, webhook_id, video_id, start_at, text):
         """「もうすぐ開始」をまだ送っていない時だけ True を返す。手動の同期で何度も届くのを防ぐ"""
         now = int(time.time())
         return self.db.execute("""
-            INSERT INTO soon_sent (user_id, video_id, start_at, retry_at, text, sent_by)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO soon_sent (webhook_id, video_id, start_at, retry_at, text, sent_by)
+            SELECT id, ?, ?, ?, ?, ? FROM webhooks WHERE id = ? AND soon
             ON CONFLICT DO UPDATE SET retry_at = excluded.retry_at, text = excluded.text,
                 sent_by = excluded.sent_by
             WHERE retry_at BETWEEN 1 AND ?""",
-            (user_id, video_id, start_at, now + SENDING_SECONDS, text, self.owner, now)).rowcount == 1
+            (video_id, start_at, now + SENDING_SECONDS, text, self.owner, webhook_id, now)).rowcount == 1
 
     @locked
     def claim_unsent(self):
-        """送れなかった通知のうち、配信がまだ始まっていないものを、利用者ごとに返す"""
+        """送れなかった通知のうち、配信がまだ始まっていないものを、送り先ごとに返す"""
         now = int(time.time())
         unsent = {}
         for row in self.db.execute(f"""
                 UPDATE soon_sent SET retry_at = ?, sent_by = ?
-                WHERE retry_at BETWEEN 1 AND ? AND start_at > ? AND user_id IN (
-                    SELECT id FROM users
-                    WHERE {ACTIVE} AND notify_soon
-                        AND discord_webhook IS NOT NULL AND NOT webhook_failed)
-                RETURNING user_id, video_id, start_at, text""",
+                WHERE retry_at BETWEEN 1 AND ? AND start_at > ? AND webhook_id IN (
+                    SELECT webhooks.id FROM webhooks JOIN users ON users.id = user_id
+                    WHERE {ACTIVE} AND soon AND NOT failed)
+                RETURNING webhook_id, video_id, start_at, text""",
                 (now + SENDING_SECONDS, self.owner, now, now)).fetchall():
-            unsent.setdefault(row['user_id'], []).append(
-                (row['text'], (row['video_id'], row['start_at'])))
+            unsent.setdefault(row['webhook_id'], []).append(
+                ('soon', row['text'], (row['video_id'], row['start_at'])))
         return unsent
 
     @locked
-    def finish_soon(self, user_id, keys, sent):
+    def finish_soon(self, webhook_id, key, sent):
         """送れたら送信済みにし、送れなければすぐに送り直せるようにする"""
-        self.db.executemany(
+        self.db.execute(
             "UPDATE soon_sent SET retry_at = ?, sent_by = '' "
-            'WHERE user_id = ? AND video_id = ? AND start_at = ? AND sent_by = ?',
-            [(0 if sent else 1, user_id, *key, self.owner) for key in keys])
+            'WHERE webhook_id = ? AND video_id = ? AND start_at = ? AND sent_by = ?',
+            (0 if sent else 1, webhook_id, *key, self.owner))
 
     @locked
     def clean(self):

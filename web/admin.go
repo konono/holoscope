@@ -153,7 +153,7 @@ var syncLabels = map[string]string{"": "未同期", "ok": "正常", "partial": "
 	syncDisconnected: "連携切れ", syncCalendarMissing: "カレンダーなし"}
 
 const adminUserColumns = `id, google_sub, email, calendar_id, sync_status, synced_at, created_at, last_login_at, blocked,
-	discord_webhook IS NOT NULL AND NOT webhook_failed, (SELECT count(*) FROM favorites WHERE user_id = users.id),
+	EXISTS (SELECT 1 FROM webhooks WHERE user_id = users.id AND NOT failed), (SELECT count(*) FROM favorites WHERE user_id = users.id),
 	EXISTS (SELECT 1 FROM invites WHERE invites.email = users.email)`
 
 func (s *Server) scanAdminUser(scan func(...any) error) (*adminUser, error) {
@@ -264,7 +264,7 @@ func (s *Store) UserCounts(ctx context.Context) (c userCounts, err error) {
 			count(*) FILTER (WHERE NOT blocked AND sync_status = ?),
 			count(*) FILTER (WHERE NOT blocked AND (calendar_id = '' OR sync_status = ?)),
 			count(*) FILTER (WHERE blocked),
-			count(*) FILTER (WHERE discord_webhook IS NOT NULL AND NOT webhook_failed)
+			count(*) FILTER (WHERE EXISTS (SELECT 1 FROM webhooks WHERE user_id = users.id AND NOT failed))
 		FROM users`, time.Now().Add(-7*24*time.Hour).Unix(), syncDisconnected, syncCalendarMissing).
 		Scan(&c.Total, &c.New, &c.OK, &c.Failing, &c.Disconnected, &c.NoCalendar, &c.Blocked, &c.Webhook)
 	return c, err

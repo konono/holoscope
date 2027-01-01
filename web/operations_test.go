@@ -58,7 +58,7 @@ func TestExpiredBackupsAreDeletedEvenIfBackupsFail(t *testing.T) {
 
 func TestBackupCanBeRestored(t *testing.T) {
 	a, b, _ := memberApp(t)
-	b.do("POST", "/notifications/webhook", map[string][]string{"webhook": {testWebhook}})
+	b.do("POST", "/notifications", map[string][]string{"webhook": {testWebhook}})
 	dir := t.TempDir()
 	check(t, a.store.KeepBackups(t.Context(), dir, time.Now()) == nil, "should back up")
 	// バックアップの後の変更は含まれない
@@ -74,7 +74,7 @@ func TestBackupCanBeRestored(t *testing.T) {
 	defer restored.Close()
 	var sub string
 	restored.db.QueryRow("SELECT google_sub FROM users WHERE id = 1").Scan(&sub)
-	webhook, err := restored.Webhook(t.Context(), &User{ID: 1, GoogleSub: sub})
+	webhook, err := restored.Webhook(t.Context(), &User{ID: 1, GoogleSub: sub}, 1)
 	check(t, err == nil && webhook == testWebhook, "encrypted values should be readable after a restore")
 }
 

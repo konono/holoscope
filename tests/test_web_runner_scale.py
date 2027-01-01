@@ -213,8 +213,11 @@ def test_only_safe_errors_are_retried(method, error, calls):
 
 
 def test_notifications_are_combined_within_the_limit():
-    combined = notify.combine([('a' * 900, 1), ('b' * 900, None), ('c' * 900, 2), ('d' * 3000, None)])
-    assert [(len(text), keys) for text, keys in combined] == [(1802, [1]), (900, [2]), (2000, [])]
+    groups = notify.combine([('soon', 'a' * 999, 1), ('added', 'b' * 999, None), ('soon', 'c' * 900, 2),
+                             ('added', 'd' * 3000, None), ('added', 'e', None)])
+    assert [[key for _, _, key in group] for group in groups] == [[1, None], [2], [None], [None]]
+    joined = [notify.SEPARATOR.join(text for _, text, _ in group) for group in groups]
+    assert [len(text) for text in joined] == [2000, 900, 2000, 1]
 
 
 def reply(status, **headers):
@@ -230,7 +233,7 @@ def test_discord_errors(replies, result, calls):
     limiter = Limiter(1e9)
     with patch('requests.post', side_effect=replies) as post, patch.object(notify.time, 'sleep'), \
             patch.object(limiter, 'pause') as pause:
-        assert notify.send('https://discord.example/x', 'a', limiter, lambda: True) == result
+        assert notify.send('https://discord.example/x', lambda: 'a', limiter) == result
     assert post.call_count == calls and pause.called == any(
         getattr(r, 'status_code', 0) == 429 for r in replies)
 
@@ -240,10 +243,111 @@ def test_deleted_webhook_is_not_used_again(world):
     world.videos = [video(vid(1), OKAYU)]
     with patch.object(world, '_post', return_value=reply(404)) as post:
         world.run(1)
-        assert column(world, 'webhook_failed') == 1
+        assert world.db.execute('SELECT failed FROM webhooks').fetchone()[0] == 1
         world.videos.append(video(vid(2), OKAYU))
         world.run(1)
         assert post.call_count == 1
+
+
+def test_a_deleted_webhook_does_not_stop_the_others(world):
+    world.add_user(1, OKAYU)
+    world.add_webhook(1, 'friends')
+    world.videos = [video(vid(1), OKAYU)]
+    posted = []
+
+    def post(url, json, **_):
+        posted.append(url.rsplit('/', 1)[1])
+        return reply(404 if posted[-1] == '1' else 204)
+    with patch.object(world, '_post', post):
+        world.run(1)
+        world.videos.append(video(vid(2), OKAYU))
+        world.run(1)
+    assert sorted(posted) == ['1', 'friends', 'friends']
+
+
+def test_only_the_destination_that_failed_is_resent(world):
+    world.add_user(1, OKAYU)
+    world.add_webhook(1, 'friends')
+    world.videos = [video(vid(1), OKAYU, arrow.utcnow().shift(minutes=12).floor('second'))]
+    down, posted = True, []
+
+    def post(url, json, **_):
+        if SOON not in json['content']:
+            return reply(204)
+        name = url.rsplit('/', 1)[1]
+        if name == 'friends' and down:
+            return reply(503)
+        posted.append(name)
+        return reply(204)
+    with patch.object(world, '_post', post), patch.object(notify.time, 'sleep'):
+        world.run(1)
+        world.run(1)
+        assert posted == ['1']
+        down = False
+        world.run()
+        world.run()
+    assert posted == ['1', 'friends']
+
+
+def test_a_destination_removed_during_a_sync_gets_nothing(world):
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU, arrow.utcnow().shift(minutes=12).floor('second'))]
+    world.run(1)
+    texts = runner.sync_user.__globals__['texts']
+
+    def remove(*args):
+        other = sqlite3.connect(world.path, isolation_level=None)
+        other.execute('DELETE FROM webhooks')
+        other.close()
+        return texts(*args)
+    with patch('web_runner.sync.texts', remove):
+        assert world.run(1) == [] and world.status(1) == 'ok'
+
+
+def turn_off(world, *kinds):
+    """画面での変更と同じく、別の接続で通知の種類を外す"""
+    other = sqlite3.connect(world.path, isolation_level=None)
+    for kind in kinds:
+        other.execute(f'UPDATE webhooks SET {kind} = 0')
+    other.close()
+
+
+def test_types_turned_off_during_a_sync_are_not_sent(world):
+    start = arrow.utcnow().shift(minutes=12).floor('second')
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU, start)]
+    combine = runner.combine
+
+    def late(messages):
+        groups = combine(messages)
+        assert sorted(kind for kind, _, _ in groups[0]) == ['added', 'soon']
+        turn_off(world, 'soon')
+        return groups
+    world.run(1)  # 1回目は、追加の通知だけが届く
+    world.videos.append(video(vid(2), OKAYU, start))
+    world.db.execute('DELETE FROM soon_sent')
+    with patch.object(runner, 'combine', late):
+        sent = world.run(1)
+    assert len(sent) == 1 and SOON not in sent[0]
+    # 送っていないので、また選べば届く
+    world.db.execute('UPDATE webhooks SET soon = 1')
+    assert [SOON in text for text in world.run()] == [True]
+    assert world.run() == []
+
+
+def test_types_turned_off_before_a_resend_are_not_sent(world):
+    world.add_user(1, OKAYU)
+    world.db.execute('INSERT INTO soon_sent (webhook_id, video_id, start_at, retry_at, text)'
+                     ' VALUES (1, ?, ?, 1, ?)', (vid(1), int(time.time()) + 600, SOON))
+    claim = Store.claim_unsent
+
+    def late(store):
+        unsent = claim(store)
+        assert unsent
+        turn_off(world, 'soon')
+        return unsent
+    with patch.object(Store, 'claim_unsent', late):
+        assert world.run() == []
 
 
 class Crash(BaseException):
@@ -313,7 +417,7 @@ def test_unsent_notices_respect_the_current_settings(world):
         if minute == 1:
             world_db = sqlite3.connect(world.path)
             with world_db:
-                world_db.execute('UPDATE users SET notify_soon = 0')
+                world_db.execute('UPDATE webhooks SET soon = 0')
         return reply(503) if minute < 2 else reply(204)
     assert simulate(world, discord) == []
 
@@ -330,10 +434,10 @@ def test_notices_being_sent_are_not_taken_by_another_process(world):
     world.db.execute('UPDATE users SET blocked = 1')
     assert not second.claim_unsent()  # 利用を停止した人には送らない
     world.db.execute('UPDATE users SET blocked = 0')
-    assert second.claim_unsent() == {1: [('text', ('v', start))]} and not first.claim_unsent()
-    first.finish_soon(1, [('v', start)], sent=False)  # 期限切れの後の記録は無視する
+    assert second.claim_unsent() == {1: [('soon', 'text', ('v', start))]} and not first.claim_unsent()
+    first.finish_soon(1, ('v', start), sent=False)  # 期限切れの後の記録は無視する
     assert not first.claim_unsent()
-    second.finish_soon(1, [('v', start)], sent=True)
+    second.finish_soon(1, ('v', start), sent=True)
     assert not first.claim_unsent()
 
 
