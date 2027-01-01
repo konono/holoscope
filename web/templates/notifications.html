@@ -1,0 +1,34 @@
+{{template "header" .}}
+<h1>Discord通知</h1>
+{{with .Message}}<p class="alert" role="alert">{{.}}</p>{{end}}
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+<section>
+  <h2>通知先</h2>
+  {{if .Settings.HasWebhook}}
+  <p>登録済みです。</p>
+  <div class="actions">
+    <form method="post" action="/notifications/test"><button class="button secondary">テスト通知を送る</button></form>
+    <form method="post" action="/notifications/webhook/remove"><button class="button danger">解除する</button></form>
+  </div>
+  {{else}}
+  <p>通知は任意です。登録しなくても、カレンダーには予定が入ります。</p>
+  {{end}}
+  <form method="post" action="/notifications/webhook">
+    <label for="webhook">{{if .Settings.HasWebhook}}別の通知先に変える{{else}}ウェブフックURL{{end}}</label>
+    <input type="url" id="webhook" name="webhook" required autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" aria-describedby="webhook-help">
+    <p class="note" id="webhook-help">Discordの「チャンネルの編集」→「連携サービス」→「ウェブフック」で作り、URLをコピーします。</p>
+    <button class="button">登録する</button>
+  </form>
+</section>
+<form method="post" action="/notifications">
+  <fieldset>
+    <legend>通知の種類</legend>
+    <label><input type="checkbox" name="added" value="1"{{if .Settings.Notify.Added}} checked{{end}}> 新しい配信が追加された時</label>
+    <label><input type="checkbox" name="changed" value="1"{{if .Settings.Notify.Changed}} checked{{end}}> 開始時刻が変わった時</label>
+    <label><input type="checkbox" name="soon" value="1"{{if .Settings.Notify.Soon}} checked{{end}}> もうすぐ始まる時</label>
+    <label><input type="checkbox" name="started" value="1"{{if .Settings.Notify.Started}} checked{{end}}> 配信が始まった時</label>
+    <p><button class="button">保存する</button></p>
+  </fieldset>
+</form>
+<p><a href="/">ホームへ戻る</a></p>
+{{template "footer" .}}

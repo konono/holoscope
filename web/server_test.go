@@ -155,6 +155,7 @@ type app struct {
 	google *fakeGoogle
 	store  *Store
 	config *Config
+	server *Server
 	path   string
 }
 
@@ -175,7 +176,12 @@ func newApp(t *testing.T) *app {
 	u := a.google.URL
 	endpoints := GoogleEndpoints{Issuer: u, AuthURL: u + "/auth", TokenURL: u + "/token",
 		RevokeURL: u + "/revoke", JWKSURL: u + "/certs", CalendarURL: u}
-	s := &Server{config: a.config, store: a.store, google: NewGoogle(a.config, endpoints), box: box}
+	members, err := LoadMembers("../holoscope/members.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(a.config, a.store, NewGoogle(a.config, endpoints), box, members)
+	a.server = s
 	a.Config.Handler = s.Handler()
 	a.Start()
 	t.Cleanup(a.Server.Close)

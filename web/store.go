@@ -32,6 +32,16 @@ var migrations = []string{
 		expires_at INTEGER NOT NULL
 	) STRICT;
 	CREATE INDEX sessions_user_id ON sessions(user_id);`,
+	`ALTER TABLE users ADD COLUMN discord_webhook BLOB;
+	ALTER TABLE users ADD COLUMN notify_added INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE users ADD COLUMN notify_changed INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE users ADD COLUMN notify_started INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE users ADD COLUMN notify_soon INTEGER NOT NULL DEFAULT 1;
+	CREATE TABLE favorites (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		channel_id TEXT NOT NULL,
+		PRIMARY KEY (user_id, channel_id)
+	) STRICT, WITHOUT ROWID;`,
 }
 
 type User struct {

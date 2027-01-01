@@ -28,3 +28,14 @@ label { display: block; padding: .375rem 0; }
 .button.danger { border-color: var(--danger); background: none; color: var(--danger); }
 .link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+section form { margin-top: 1rem; }
+input[type=url], input[type=search] { display: block; width: 100%; padding: .625rem .75rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--bg); color: var(--text); font: inherit; }
+.notice { padding: .625rem 1rem; border: 1px solid var(--accent); border-radius: .375rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; }
+.actions form { margin: 0; }
+.members { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 0 1rem; }
+.members label { overflow-wrap: anywhere; }
+.names { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.names li { padding: .125rem .75rem; border: 1px solid var(--line); border-radius: 1rem; }
+.sticky { position: sticky; bottom: 0; margin: 1rem 0 0; padding: .75rem 0; background: var(--bg); border-top: 1px solid var(--line); }

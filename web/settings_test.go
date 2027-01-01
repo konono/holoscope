@@ -1,0 +1,186 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const testWebhook = "https://discord.com/api/webhooks/123/webhook-secret"
+
+type fakeDiscord struct {
+	status int
+	err    error
+	sent   []string
+}
+
+func (d *fakeDiscord) RoundTrip(r *http.Request) (*http.Response, error) {
+	if d.err != nil {
+		return nil, d.err
+	}
+	body, _ := io.ReadAll(r.Body)
+	d.sent = append(d.sent, r.URL.String()+" "+string(body))
+	return &http.Response{StatusCode: d.status, Header: http.Header{"Location": {"https://evil.example/"}},
+		Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+}
+
+func memberApp(t *testing.T) (*app, *browser, *fakeDiscord) {
+	a := newApp(t)
+	d := &fakeDiscord{status: 204}
+	a.server.discord.Transport = d
+	b := a.browser()
+	b.login()
+	return a, b, d
+}
+
+func TestFavorites(t *testing.T) {
+	a, b, _ := memberApp(t)
+	m := a.server.members
+	_, body := b.do("GET", "/favorites", nil)
+	check(t, strings.Count(body, `name="channel"`) == len(m) && !strings.Contains(body, " checked"), "all members should be listed, unchecked")
+
+	form := url.Values{"channel": {m[0].ChannelID, m[1].ChannelID, m[1].ChannelID, "UCunknown"}}
+	resp, _ := b.do("POST", "/favorites", form)
+	check(t, resp.Header.Get("Location") == "/?done=favorites" && a.count("favorites") == 2, "only known members should be saved once")
+	_, body = b.do("GET", "/?done=favorites", nil)
+	check(t, strings.Contains(body, "<li>"+m[0].Name) && !strings.Contains(body, "<li>"+m[2].Name) && strings.Contains(body, "推しを保存しました"), body)
+
+	a.google.sub, a.google.email = "sub-2", "other@example.com"
+	other := a.browser()
+	other.login()
+	_, body = other.do("GET", "/favorites", nil)
+	check(t, !strings.Contains(body, " checked"), "another user's favorites must not be visible")
+	other.do("POST", "/favorites", nil)
+	check(t, a.count("favorites") == 2, "another user's favorites must not change")
+
+	b.login()
+	_, body = b.do("GET", "/favorites", nil)
+	check(t, strings.Count(body, " checked") == 0, "the browser now belongs to the other account")
+	a.google.sub, a.google.email = "sub-1", "friend@example.com"
+	b.login()
+	_, body = b.do("GET", "/favorites", nil)
+	check(t, strings.Count(body, " checked") == 2, "favorites should survive a new login")
+
+	b.do("POST", "/favorites", nil)
+	check(t, a.count("favorites") == 0, "all favorites can be removed")
+	b.do("POST", "/favorites", form)
+	b.do("POST", "/account/delete", nil)
+	check(t, a.count("favorites") == 0, "favorites should be deleted with the account")
+}
+
+func TestNotificationTypes(t *testing.T) {
+	_, b, _ := memberApp(t)
+	_, body := b.do("GET", "/notifications", nil)
+	check(t, strings.Count(body, " checked") == 4, "all types should be on by default")
+	b.do("POST", "/notifications", url.Values{"soon": {"1"}})
+	_, body = b.do("GET", "/notifications", nil)
+	check(t, strings.Count(body, " checked") == 1 && strings.Contains(body, `name="soon" value="1" checked`), body)
+}
+
+func TestWebhook(t *testing.T) {
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(original)
+
+	a, b, d := memberApp(t)
+	resp, _ := b.do("POST", "/notifications/test", nil)
+	check(t, resp.StatusCode == 400 && len(d.sent) == 0, "nothing to test yet")
+	resp, _ = b.do("POST", "/notifications/webhook", url.Values{"webhook": {"https://evil.example/api/webhooks/1/x"}})
+	check(t, resp.StatusCode == 400, "other hosts must be refused")
+
+	b.do("POST", "/notifications/webhook", url.Values{"webhook": {testWebhook}})
+	_, body := b.do("GET", "/notifications?done=webhook", nil)
+	check(t, strings.Contains(body, "登録済み") && !strings.Contains(body, "webhook-secret"), "the URL must not be shown again")
+	files, _ := filepath.Glob(a.path + "*")
+	for _, file := range files {
+		content, _ := os.ReadFile(file)
+		check(t, !bytes.Contains(content, []byte("webhook-secret")), file+" contains a plain webhook")
+	}
+
+	resp, _ = b.do("POST", "/notifications/test", nil)
+	check(t, resp.StatusCode == 303 && len(d.sent) == 1 && strings.HasPrefix(d.sent[0], testWebhook+" "), "a test message should be sent")
+	resp, _ = b.do("POST", "/notifications/test", nil)
+	check(t, resp.StatusCode == 429 && len(d.sent) == 1, "repeated tests should be limited")
+
+	for _, test := range []struct {
+		status int
+		err    error
+		text   string
+	}{{404, nil, "作り直し"}, {500, nil, "送れませんでした"}, {302, nil, "送れませんでした"}, {0, errors.New("offline"), "送れませんでした"}} {
+		a.server.lastTest = map[int64]time.Time{}
+		d.status, d.err, d.sent = test.status, test.err, nil
+		resp, body = b.do("POST", "/notifications/test", nil)
+		check(t, resp.StatusCode == 502 && strings.Contains(body, test.text) && len(d.sent) <= 1, body)
+	}
+	check(t, strings.Contains(logs.String(), "offline") && !strings.Contains(logs.String(), "webhook-secret"), "logs must not contain the webhook")
+
+	b.do("POST", "/notifications/webhook/remove", nil)
+	_, body = b.do("GET", "/notifications", nil)
+	check(t, !strings.Contains(body, "登録済み"), "the webhook should be removed")
+}
+
+func TestSettingsNeedLogin(t *testing.T) {
+	a := newApp(t)
+	for _, p := range [][2]string{{"GET", "/favorites"}, {"POST", "/favorites"}, {"GET", "/notifications"}, {"POST", "/notifications"},
+		{"POST", "/notifications/webhook"}, {"POST", "/notifications/webhook/remove"}, {"POST", "/notifications/test"}} {
+		resp, _ := a.browser().do(p[0], p[1], nil)
+		check(t, resp.StatusCode == 303 && resp.Header.Get("Location") == "/", p[1]+" needs a login")
+	}
+}
+
+func TestParseWebhookURL(t *testing.T) {
+	for _, ok := range []string{testWebhook, " " + testWebhook + "/ ", "https://discordapp.com/api/v10/webhooks/123/webhook-secret"} {
+		got, err := ParseWebhookURL(ok)
+		check(t, err == nil && got == testWebhook, ok)
+	}
+	for _, bad := range []string{"", "http://discord.com/api/webhooks/1/x", "https://discord.com.evil.example/api/webhooks/1/x",
+		"https://discord.com@evil.example/api/webhooks/1/x", "https://discord.com:8443/api/webhooks/1/x", "https://127.0.0.1/api/webhooks/1/x",
+		"https://discord.com/api/webhooks/1/../../users", "https://discord.com/api/webhooks/1/x%2F..", "https://discord.com/api/webhooks/1/x?wait=true"} {
+		_, err := ParseWebhookURL(bad)
+		check(t, err != nil, "should be refused: "+bad)
+	}
+}
+
+func TestLoadMembers(t *testing.T) {
+	members, err := LoadMembers("../holoscope/members.toml")
+	check(t, err == nil && len(members) == 89, "the shared list should be readable")
+	path := filepath.Join(t.TempDir(), "members.toml")
+	for _, bad := range []string{"", `"a" = "x"`, "[section]"} {
+		os.WriteFile(path, []byte(bad), 0o600)
+		_, err := LoadMembers(path)
+		check(t, err != nil, "should be refused: "+bad)
+	}
+}
+
+// 前の版で作られた DB が、データを失わずに更新される
+func TestUpgradeDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	box, _ := NewBox(make([]byte, 32))
+	all := migrations
+	migrations = all[:1]
+	old, err := OpenStore(path, box)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := old.SaveLogin(t.Context(), "sub", "a@example.com", "refresh")
+	old.Close()
+	check(t, err == nil, "should save with the old schema")
+	s, err := OpenStore(path, box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	token, err := s.RefreshToken(t.Context(), u)
+	v, err2 := s.Settings(t.Context(), u.ID)
+	check(t, err == nil && token == "refresh" && err2 == nil && v.Notify == Notify{true, true, true, true}, "data should survive")
+}

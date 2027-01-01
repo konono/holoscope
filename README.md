@@ -33,7 +33,7 @@ mise run dry-run
 ### Web版 (開発中)
 
 `web/` は、Google でログインして専用のカレンダーを作り、推しを Web で管理するためのアプリです (Go + Echo)。
-Lambda 版とは独立していて、`holoscope/` のコードや設定には影響しません。今はログイン、カレンダーの作成、退会までできます。
+Lambda 版とは独立していて、`holoscope/` のコードや設定には影響しません。今はログイン、カレンダーの作成、推しと Discord 通知の設定、退会までできます。予定の登録と通知の送信は、これから作ります。
 
 1. Lambda 版とは別の Google Cloud プロジェクトを作り、Google Calendar API を有効にする
 2. 「ウェブ アプリケーション」の OAuth クライアントを作り、リダイレクト URI に `http://localhost:8080/auth/callback` を登録する
