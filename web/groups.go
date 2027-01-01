@@ -148,7 +148,7 @@ func arrange(members []Member) (arranged []Group, all []Member) {
 			if !ok {
 				continue
 			}
-			m.Search, m.Fans = l.key+" "+l.search, l.fans
+			m.Search, m.Fans, m.profile = l.key+" "+l.search, l.fans, profiles[l.key]
 			if l.name != "" {
 				m.Name = l.name
 			}

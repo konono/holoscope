@@ -370,6 +370,9 @@ type adminPage struct {
 	Invites              []invite
 	FixedInvites         []string
 	OpenToAll            bool
+	Logs                 []logEntry
+	LogEntries           int
+	OnlyProblems         bool
 	CurrentAnnouncement  string
 	AnnouncementMaxRunes int
 }
@@ -544,6 +547,12 @@ func (s *Server) adminInvites(c *echo.Context) error {
 	}
 	return s.renderAdmin(c, "admin_invites.html", "招待", adminPage{Tab: "invites", Invites: invites,
 		FixedInvites: s.config.FixedEmails(), OpenToAll: s.config.AllowAll})
+}
+
+func (s *Server) adminLogs(c *echo.Context) error {
+	only := c.QueryParam("only") == "problems"
+	return s.renderAdmin(c, "admin_logs.html", "ログ", adminPage{Tab: "logs", Logs: serverLogs.Recent(only),
+		LogEntries: logEntries, OnlyProblems: only})
 }
 
 func (s *Server) adminInvite(c *echo.Context) error {

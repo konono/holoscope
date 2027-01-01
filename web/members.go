@@ -12,6 +12,7 @@ import (
 type Member struct {
 	Name, ChannelID string
 	Fans, Search    string // ファンネームと、絞り込みに使う読みや別名
+	profile
 }
 
 var memberLine = regexp.MustCompile(`^"([^"\\]+)"\s*=\s*"(UC[\w-]{22})"$`)
@@ -41,4 +42,12 @@ func LoadMembers(path string) ([]Member, error) {
 	}
 	slices.SortFunc(members, func(a, b Member) int { return strings.Compare(a.Name, b.Name) })
 	return members, nil
+}
+
+// URL は、公式サイトのタレントページを返す。公式チャンネルなど、ページがなければ空
+func (m Member) URL() string {
+	if m.Page == "" {
+		return ""
+	}
+	return "https://hololive.hololivepro.com/talents/" + m.Page + "/"
 }

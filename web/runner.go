@@ -229,7 +229,9 @@ func (r *Runner) start(ctx context.Context, timeout time.Duration, args ...strin
 	cmd.Dir = r.config.RunnerDir
 	// 秘密情報は、引数ではなく環境変数で渡す
 	cmd.Env = append(os.Environ(), "DATABASE_PATH="+r.config.DatabasePath)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	output := serverLogs.Writer()
+	defer output.Flush()
+	cmd.Stdout, cmd.Stderr = output, output
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
 	return cmd.Run()

@@ -7,7 +7,9 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from holoscope.datamodel import LiveEvent
 from holoscope.importer_plugin.holodule import Importer
+from holoscope.members import FavoriteMembers, load_members
 from holoscope.utils import YoutubeUtils
 
 CHUNK = 50  # YouTube API が1回で受け付ける件数
@@ -130,6 +132,33 @@ class Source:
             self.store.save_state('snapshot', {
                 'fetched_at': self.fetched_at, 'lists': self.lists,
                 'videos': self.youtube.videos, 'channels': self.youtube.channels})
+            self.store.save_state('catalog', {
+                'fetched_at': int(self.fetched_at), 'streams': self._catalog()})
+
+    def _catalog(self):
+        """推しを変えた時に、画面が同期を待たずに選び直せるよう、全員分の配信を返す
+
+        終わった配信も、同じ時刻のコラボを除く判定に使うので残す
+        """
+        members = load_members()
+        everyone = FavoriteMembers(sorted(self.available_names(members)), self.youtube)
+        ids = dict.fromkeys(i for found in self.lists.values() for i in found or ())
+        catalog = []
+        for video in filter(None, map(self.youtube.videos.get, ids)):
+            if 'scheduledStartTime' not in video.get('liveStreamingDetails', {}):
+                continue
+            event = LiveEvent(video, None, [])
+            mentions = [members[name] for name in everyone.find_mentioned(video['snippet'])]
+            if mentions or everyone.find_owner(video['snippet']):
+                catalog.append({
+                    'id': event.id, 'title': event.title,
+                    'start': int(event.scheduled_start_time.timestamp()),
+                    'live': bool(event.actual_start_time and not event.actual_end_time),
+                    'ended': bool(event.actual_end_time),
+                    'started': int(event.actual_start_time.timestamp()) if event.actual_start_time else 0,
+                    'host': event.channel_id,
+                    'channel': event.channel_title, 'mentions': mentions})
+        return catalog
 
     def available_names(self, members):
         """今も YouTube にチャンネルがあるメンバーの名前を返す"""
@@ -148,6 +177,14 @@ class Source:
             importer = SharedImporter(config, self, known_ids)
             self._results[key] = importer.live_events, importer.problem
         return self._results[key]
+
+    def dropped(self, video_ids):
+        """ホロジュールの一覧から消えたが、動画は今もあるものを返す"""
+        listed = self.lists.get('holodule') or ()
+        missing = [i for i in video_ids if i not in listed]
+        self.videos(missing)
+        # 取得を止めている間は、動画があるかどうか分からないものも残す
+        return {i for i in missing if self.youtube.videos.get(i, True)}
 
     def videos(self, video_ids):
         with self.lock:

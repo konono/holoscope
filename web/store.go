@@ -91,6 +91,14 @@ var migrations = []string{
 		crashed INTEGER NOT NULL
 	) STRICT;
 	CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;`,
+	// host は配信するチャンネル、members は出演する推しのチャンネル ID を空白で並べたもの
+	`ALTER TABLE streams ADD COLUMN host TEXT NOT NULL DEFAULT '';
+	ALTER TABLE streams ADD COLUMN members TEXT NOT NULL DEFAULT '';`,
+	// それまでは title に「チャンネル名: タイトル」の形で入れていた
+	`ALTER TABLE streams ADD COLUMN channel TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE streams ADD COLUMN ended INTEGER NOT NULL DEFAULT 0;`,
+	// start_at は予定の時刻、started_at は実際に始まった時刻。始まっていなければ0
+	`ALTER TABLE streams ADD COLUMN started_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 type User struct {

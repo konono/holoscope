@@ -32,7 +32,7 @@ const update = () => {
   const total = new Set(all.filter((box) => box.checked).map((box) => box.value)).size;
   document.getElementById('count').textContent = total ? `推し ${total}` : '推しを選んでください';
   for (const g of units) {
-    g.querySelector('[data-box]').textContent = boxes(g).every((box) => box.checked) ? '全員はずす' : '箱推しする';
+    g.querySelector('[data-box]').textContent = boxes(g).every((box) => box.checked) ? '箱推しをやめる' : '箱推しする';
   }
 };
 for (const g of units) {
@@ -44,7 +44,7 @@ for (const g of units) {
     update();
   });
 }
-document.querySelector('form[action="/favorites"]').addEventListener('change', (event) => {
+document.querySelector('form[action="/oshi"]').addEventListener('change', (event) => {
   if (event.target.name === 'channel') set(event.target, event.target.checked);
   update();
 });

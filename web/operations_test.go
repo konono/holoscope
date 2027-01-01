@@ -154,7 +154,12 @@ func TestLegalPages(t *testing.T) {
 		resp, body := b.do("GET", path, nil)
 		check(t, resp.StatusCode == 200 && strings.Contains(body, "招待した運営者") && strings.Contains(body, "</html>"), path)
 	}
+	a.config.ContactURL = "https://example.com/contact"
+	_, contact := a.browser().do("GET", "/terms", nil)
+	check(t, strings.Contains(contact, `href="https://example.com/contact" target="_blank" rel="noreferrer"`), "a contact page opens in a new tab")
 	a.config.ContactURL = "mailto:help@example.com"
+	_, contact = a.browser().do("GET", "/terms", nil)
+	check(t, strings.Contains(contact, `href="mailto:help@example.com">`), "a mail link must not leave an empty tab")
 	_, body = b.do("GET", "/policy", nil)
 	check(t, strings.Contains(body, `href="mailto:help@example.com"`), body)
 }

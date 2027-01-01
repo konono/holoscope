@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -45,34 +47,34 @@ func memberApp(t *testing.T) (*app, *browser, *fakeDiscord) {
 func TestFavorites(t *testing.T) {
 	a, b, _ := memberApp(t)
 	m := a.server.members
-	_, body := b.do("GET", "/favorites", nil)
+	_, body := b.do("GET", "/oshi", nil)
 	check(t, strings.Count(body, `name="channel"`) == len(m)+1 && !strings.Contains(body, " checked"), "all members should be listed, unchecked (白上フブキ twice)")
 
 	form := url.Values{"channel": {m[0].ChannelID, m[1].ChannelID, m[1].ChannelID, "UCunknown"}}
-	resp, _ := b.do("POST", "/favorites", form)
-	check(t, resp.Header.Get("Location") == "/?done=favorites" && a.count("favorites") == 2, "only known members should be saved once")
-	_, body = b.do("GET", "/?done=favorites", nil)
-	check(t, strings.Contains(body, "<li>"+m[0].Name) && !strings.Contains(body, "<li>"+m[2].Name) && strings.Contains(body, "推しを保存しました"), body)
+	resp, _ := b.do("POST", "/oshi", form)
+	check(t, resp.Header.Get("Location") == "/?done=oshi" && a.count("favorites") == 2, "only known members should be saved once")
+	_, body = b.do("GET", "/?done=oshi", nil)
+	check(t, strings.Contains(body, `<li data-member="`+m[0].ChannelID) && !strings.Contains(body, `<li data-member="`+m[2].ChannelID) && strings.Contains(body, "推しを保存しました"), body)
 
 	a.google.sub, a.google.email = "sub-2", "other@example.com"
 	other := a.browser()
 	other.login()
-	_, body = other.do("GET", "/favorites", nil)
+	_, body = other.do("GET", "/oshi", nil)
 	check(t, !strings.Contains(body, " checked"), "another user's favorites must not be visible")
-	other.do("POST", "/favorites", nil)
+	other.do("POST", "/oshi", nil)
 	check(t, a.count("favorites") == 2, "another user's favorites must not change")
 
 	b.login()
-	_, body = b.do("GET", "/favorites", nil)
+	_, body = b.do("GET", "/oshi", nil)
 	check(t, strings.Count(body, " checked") == 0, "the browser now belongs to the other account")
 	a.google.sub, a.google.email = "sub-1", "friend@example.com"
 	b.login()
-	_, body = b.do("GET", "/favorites", nil)
+	_, body = b.do("GET", "/oshi", nil)
 	check(t, strings.Count(body, " checked") == 2, "favorites should survive a new login")
 
-	b.do("POST", "/favorites", nil)
+	b.do("POST", "/oshi", nil)
 	check(t, a.count("favorites") == 0, "all favorites can be removed")
-	b.do("POST", "/favorites", form)
+	b.do("POST", "/oshi", form)
 	b.do("POST", "/account/delete", nil)
 	check(t, a.count("favorites") == 0, "favorites should be deleted with the account")
 }
@@ -84,6 +86,15 @@ func TestNotificationTypes(t *testing.T) {
 	b.do("POST", "/notifications", url.Values{"soon": {"1"}})
 	_, body = b.do("GET", "/notifications", nil)
 	check(t, strings.Count(body, " checked") == 1 && strings.Contains(body, `name="soon" value="1" checked`), body)
+}
+
+func TestHomeShowsFavorites(t *testing.T) {
+	_, b, _ := memberApp(t)
+	miko, lui := "UC-hM6YJuNYVAmUWxeIr9FeA", "UCs9_O1tRPMQTHQ-N_L6FU2g"
+	b.do("POST", "/oshi", url.Values{"channel": {lui, miko}})
+	_, body := b.do("GET", "/", nil)
+	check(t, strings.Index(body, "<dt>0期生</dt>") < strings.Index(body, "<dt>秘密結社holoX</dt>") && strings.Contains(body, "<dt>0期生</dt>"), body)
+	check(t, strings.Contains(body, `href="https://hololive.hololivepro.com/talents/sakuramiko/"`) && strings.Contains(body, "🌸"), body)
 }
 
 func TestWebhook(t *testing.T) {
@@ -131,7 +142,7 @@ func TestWebhook(t *testing.T) {
 
 func TestSettingsNeedLogin(t *testing.T) {
 	a := newApp(t)
-	for _, p := range [][2]string{{"GET", "/favorites"}, {"POST", "/favorites"}, {"GET", "/notifications"}, {"POST", "/notifications"},
+	for _, p := range [][2]string{{"GET", "/oshi"}, {"POST", "/oshi"}, {"GET", "/notifications"}, {"POST", "/notifications"},
 		{"POST", "/notifications/webhook"}, {"POST", "/notifications/webhook/remove"}, {"POST", "/notifications/test"}} {
 		resp, _ := a.browser().do(p[0], p[1], nil)
 		check(t, resp.StatusCode == 303 && resp.Header.Get("Location") == "/", p[1]+" needs a login")
@@ -266,5 +277,49 @@ func TestOshi(t *testing.T) {
 		"公式チャンネル:ホロライブ 公式,":           {"ホロライブ 公式"},
 	} {
 		check(t, show(names...) == want, show(names...))
+	}
+}
+
+func TestMemorials(t *testing.T) {
+	members, err := LoadMembers("../holoscope/members.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, all := arrange(members)
+	color := regexp.MustCompile(`^#[0-9a-f]{6}$`)
+	known := 0
+	for _, m := range all {
+		if m.Fans != "" {
+			known++
+			check(t, m.Mark != "" && m.Debut != "" && m.Birthday != "" && strings.HasPrefix(m.Tag, "#") && strings.HasPrefix(m.ArtTag, "#"),
+				fmt.Sprintf("incomplete profile: %+v", m))
+			check(t, m.Color == "" || color.MatchString(m.Color), "invalid color: "+m.Name)
+		}
+	}
+	check(t, known == len(profiles), fmt.Sprintf("%d of %d profiles are used", known, len(profiles)))
+
+	show := func(now string) string {
+		at, err := time.Parse(time.RFC3339, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range memorials(all, at) {
+			if m.Days <= 1 {
+				got = append(got, m.When()+m.Who+m.What)
+			}
+		}
+		return strings.Join(got, " ")
+	}
+	for now, want := range map[string]string{
+		"2027-01-11T14:59:00Z": "明日兎田ぺこら誕生日", // 日本時間の1月11日 23:59
+		"2027-01-11T15:00:00Z": "今日兎田ぺこら誕生日",
+		"2027-02-01T03:00:00Z": "今日フワワ誕生日 明日モココ誕生日",
+		"2027-02-28T03:00:00Z": "今日ハコス・ベールズ誕生日",
+		"2028-02-29T03:00:00Z": "今日ハコス・ベールズ誕生日",
+		"2026-12-31T03:00:00Z": "",
+		"2027-01-03T03:00:00Z": "今日常闇トワ7周年 明日姫森ルーナ7周年",
+	} {
+		check(t, show(now) == want, now+": "+show(now))
 	}
 }

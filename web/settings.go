@@ -25,6 +25,17 @@ type Settings struct {
 	WebhookFailed bool
 }
 
+// pick は、members のうち推しだけを返す
+func (v *Settings) pick(members []Member) []Member {
+	var favorites []Member
+	for _, m := range members {
+		if v.Favorites[m.ChannelID] {
+			favorites = append(favorites, m)
+		}
+	}
+	return favorites
+}
+
 func (s *Store) Settings(ctx context.Context, userID int64) (*Settings, error) {
 	v := &Settings{Favorites: map[string]bool{}}
 	n := &v.Notify
@@ -66,6 +77,9 @@ func (s *Store) SaveFavorites(ctx context.Context, userID int64, channelIDs []st
 	if _, err := tx.ExecContext(ctx, "UPDATE users SET quiet = 1 WHERE id = ?", userID); err != nil {
 		return err
 	}
+	if err := rechooseStreams(ctx, tx, userID, channelIDs); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -101,26 +115,37 @@ func (s *Store) Webhook(ctx context.Context, u *User) (string, error) {
 
 type settingsPage struct {
 	page
-	Settings *Settings
-	Groups   []Group
-	Oshi     []oshiGroup
-	Notice   string
-	Sync     *SyncState
+	Settings  *Settings
+	Groups    []Group
+	Oshi      []oshiGroup
+	Memorials []memorial
+	Notice    string
+	Sync      *SyncState
+}
+
+// Near は、days 日以内で直近の記念日を返す。なければ nil。Memorials は近い順に並んでいる
+func (p settingsPage) Near(channelID string, days int) *memorial {
+	for i, m := range p.Memorials {
+		if m.ChannelID == channelID && m.Days <= days {
+			return &p.Memorials[i]
+		}
+	}
+	return nil
 }
 
 var notices = map[string]string{
-	"favorites": "推しを保存しました。",
-	"later":     "推しを保存しました。同期の回数が上限に達したため、次の自動同期で反映します。",
-	"notify":    "通知の種類を保存しました。",
-	"webhook":   "Discordの通知先を登録しました。「テスト通知を送る」で、届くか確かめてください。",
-	"removed":   "Discordの通知先を解除しました。",
-	"test":      "テスト通知を送りました。Discordを確認してください。",
+	"oshi":    "推しを保存しました。",
+	"later":   "推しを保存しました。カレンダーには、次の自動のカレンダー同期で入ります。",
+	"notify":  "通知の種類を保存しました。",
+	"webhook": "Discordの通知先を登録しました。「テスト通知を送る」で、届くか確かめてください。",
+	"removed": "Discordの通知先を解除しました。",
+	"test":    "テスト通知を送りました。Discordを確認してください。",
 }
 
 // 頼まれたことができなかった時
 var noticeErrors = map[string]string{
-	"limited": "同期の回数が上限に達しました。次の自動同期をお待ちください。",
-	"recent":  "さきほど同期したばかりです。30秒ほど空けてお試しください。",
+	"limited": "続けてできるカレンダー同期の回数を超えました。次の自動のカレンダー同期をお待ちください。",
+	"recent":  "さきほどカレンダー同期をしたばかりです。30秒ほど空けてお試しください。",
 }
 
 func (s *Server) renderSettings(c *echo.Context, status int, name, title, message string) error {
@@ -130,7 +155,7 @@ func (s *Server) renderSettings(c *echo.Context, status int, name, title, messag
 		return err
 	}
 	return c.Render(status, name, settingsPage{page: page{Title: title, User: u, Message: message},
-		Settings: v, Groups: s.groups, Notice: notices[c.QueryParam("done")]})
+		Settings: v, Groups: s.groups, Memorials: memorials(s.members, time.Now()), Notice: notices[c.QueryParam("done")]})
 }
 
 func (s *Server) favorites(c *echo.Context) error {
@@ -160,7 +185,7 @@ func (s *Server) saveFavorites(c *echo.Context) error {
 	if u.CalendarID != "" && !s.runner.RequestLimited(u.ID) {
 		return c.Redirect(http.StatusSeeOther, "/?done=later")
 	}
-	return c.Redirect(http.StatusSeeOther, "/?done=favorites")
+	return c.Redirect(http.StatusSeeOther, "/?done=oshi")
 }
 
 func (s *Server) notifications(c *echo.Context) error {
@@ -180,7 +205,7 @@ func (s *Server) saveWebhook(c *echo.Context) error {
 	webhook, err := ParseWebhookURL(c.FormValue("webhook"))
 	if err != nil {
 		return s.renderSettings(c, http.StatusBadRequest, "notifications.html", "Discord通知",
-			"DiscordのウェブフックURLではありません。https://discord.com/api/webhooks/ で始まるURLを貼り付けてください。")
+			"Discordでコピーした通知先のURLではないようです。https://discord.com/api/webhooks/ で始まるURLを貼り付けてください。")
 	}
 	if err := s.store.SaveWebhook(c.Request().Context(), c.Get("user").(*User), webhook); err != nil {
 		return err
@@ -212,7 +237,7 @@ func (s *Server) testWebhook(c *echo.Context) error {
 	}
 	err = sendDiscord(ctx, s.discord, webhook, "【テスト】holoscopeからの通知はこのチャンネルに届きます。")
 	if errors.Is(err, errWebhookGone) {
-		return fail(http.StatusBadGateway, "このウェブフックは削除されているようです。Discordで作り直し、新しいURLを登録してください。")
+		return fail(http.StatusBadGateway, "登録したURLは、Discordで削除されているようです。Discordで作り直し、新しいURLを登録してください。")
 	}
 	if err != nil {
 		slog.Warn("could not send a test message", "user", u.ID, "error", err)

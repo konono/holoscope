@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -313,7 +314,7 @@ func TestRejectedLogins(t *testing.T) {
 		"uninvited":        {prepare: func(a *app) { a.google.email = "stranger@example.com" }, status: 403, text: "招待されていません"},
 		"calendar refused": {prepare: func(a *app) { a.google.scope = "openid email" }, status: 403, text: "チェックを入れて"},
 		"bad nonce":        {prepare: func(a *app) { a.google.badNonce = true }, status: 502, text: "失敗しました"},
-		"wrong state":      {tamper: func(u string) string { return strings.Replace(u, "state=", "state=x", 1) }, status: 400, text: "有効期限"},
+		"wrong state":      {tamper: func(u string) string { return strings.Replace(u, "state=", "state=x", 1) }, status: 400, text: "途中で時間が空いた"},
 		"wrong code":       {tamper: func(u string) string { return strings.Replace(u, "code=", "code=x", 1) }, status: 502, text: "失敗しました"},
 		"cancelled":        {tamper: func(u string) string { return u + "&error=access_denied" }, status: 200, text: "キャンセル"},
 	}
@@ -459,7 +460,7 @@ func TestDisconnectedAccount(t *testing.T) {
 	b.login()
 	a.google.granted = map[string]bool{}
 	_, body := b.do("POST", "/calendar", nil)
-	check(t, strings.Contains(body, "再接続"), "should offer to reconnect: "+body)
+	check(t, strings.Contains(body, "Googleでログインし直す"), "should offer to reconnect: "+body)
 
 	a.store.db.Exec("UPDATE users SET calendar_id = 'x'")
 	_, body = b.do("POST", "/account/delete", url.Values{"calendar": {"delete"}})
@@ -475,4 +476,22 @@ func TestPagesAndHeaders(t *testing.T) {
 		check(t, strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'none'"), path+" has no CSP")
 		check(t, status != 404 || strings.Contains(body, "ページが見つからない"), path+": "+body)
 	}
+}
+
+// 外のサイトは新しいタブで、holoscope の中は同じタブで開く
+func TestOnlyExternalLinksOpenNewTabs(t *testing.T) {
+	files, _ := templateFiles.ReadDir("templates")
+	external := 0
+	for _, file := range files {
+		content, _ := templateFiles.ReadFile("templates/" + file.Name())
+		for _, link := range regexp.MustCompile(`<a[ {][^>]*?(?:\{\{[^}]*\}\}[^>]*?)*>`).FindAllString(string(content), -1) {
+			outside := strings.Contains(link, `href="https://`) || strings.Contains(link, `href="{{tagURL`) || strings.Contains(link, `{{with .URL}}`) ||
+				strings.Contains(link, `href="{{.Contact}}"`) // メールの時だけは、同じタブで開く
+			check(t, outside == strings.Contains(link, `target="_blank" rel="noreferrer"`), file.Name()+": "+link)
+			if outside {
+				external++
+			}
+		}
+	}
+	check(t, external > 10, "no external links were found")
 }

@@ -12,7 +12,7 @@
       <form method="post" action="/notifications/webhook/remove"><button class="btn btn-destructive">解除する</button></form>
     </div>
     {{else}}
-    <p class="mb-3">「ウェブフック」という、チャンネルの送り先URLを登録します。パソコンでの手順です。</p>
+    <p class="mb-3">Discordのチャンネルに送るための、専用のURLを登録します。パソコンでDiscordを開いて、次のように進みます。</p>
     <ol class="mb-6 list-decimal space-y-1.5 pl-6 marker:text-muted-foreground">
       <li>Discordで、通知を受け取りたいサーバーの「サーバー設定」→「連携サービス」を開く</li>
       <li>「ウェブフックを作成」を押し、送り先のチャンネルを選ぶ</li>
@@ -20,7 +20,7 @@
     </ol>
     {{end}}
     <form method="post" action="/notifications/webhook">
-      <label class="label" for="webhook">{{if .Settings.HasWebhook}}別の通知先に変える{{else}}ウェブフックURL{{end}}</label>
+      <label class="label" for="webhook">{{if .Settings.HasWebhook}}別の通知先に変える{{else}}コピーしたURL{{end}}</label>
       <input class="input" type="url" id="webhook" name="webhook" required autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" aria-describedby="webhook-help">
       <p class="hint mt-2 mb-4" id="webhook-help">このURLを知っている人は、誰でもそのチャンネルに投稿できます。ほかの人に見せないでください。</p>
       <button class="btn btn-primary">登録する</button>

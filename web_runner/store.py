@@ -133,6 +133,10 @@ class Store:
     def webhook_gone(self, user):
         self.db.execute('UPDATE users SET webhook_failed = 1 WHERE id = ?', (user.id,))
 
+    def _favorites(self, user_id):
+        return {r['channel_id'] for r in self.db.execute(
+            'SELECT channel_id FROM favorites WHERE user_id = ?', (user_id,))}
+
     @locked
     def user(self, user_id):
         row = self.db.execute(f'SELECT * FROM users WHERE id = ? AND {ACTIVE}', (user_id,)).fetchone()
@@ -146,8 +150,7 @@ class Store:
             refresh_token=self._open(row['refresh_token'], f'refresh_token:{sub}'),
             webhook_url=self._open(webhook, f'discord_webhook:{sub}')
             if webhook and not row['webhook_failed'] else None,
-            channel_ids={r['channel_id'] for r in self.db.execute(
-                'SELECT channel_id FROM favorites WHERE user_id = ?', (user_id,))},
+            channel_ids=self._favorites(user_id),
             notify={kind: bool(row[f'notify_{kind}']) for kind in ('added', 'changed', 'started', 'soon')},
             quiet=bool(row['quiet']),
             events=json.loads(row['events']) if row['events_until'] > time.time() else None,
@@ -170,10 +173,13 @@ class Store:
                 ' WHERE id = ? AND calendar_id = ? AND locked_by = ?',
                 (status, int(time.time()), json.dumps(events or {}, ensure_ascii=False), until,
                  user.id, user.calendar_id, self.owner)).rowcount
-            if updated and streams is not None:
+            # 実行中に推しが変わっていたら、画面が選び直した一覧を残す。次の同期で正しくなる
+            if updated and streams is not None and self._favorites(user.id) == user.channel_ids:
                 self.db.execute('DELETE FROM streams WHERE user_id = ?', (user.id,))
                 self.db.executemany(
-                    'INSERT INTO streams (user_id, video_id, title, start_at, live) VALUES (?, ?, ?, ?, ?)',
+                    'INSERT INTO streams'
+                    ' (user_id, video_id, title, start_at, live, host, members, channel, ended,'
+                    ' started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     [(user.id, *stream) for stream in streams])
             self.db.execute('COMMIT')
         except BaseException:
@@ -183,9 +189,7 @@ class Store:
     @locked
     def clear_quiet(self, user):
         # 実行中に推しが変更されていたら、次の同期もまとめて通知する
-        current = {r['channel_id'] for r in self.db.execute(
-            'SELECT channel_id FROM favorites WHERE user_id = ?', (user.id,))}
-        if current == user.channel_ids:
+        if self._favorites(user.id) == user.channel_ids:
             self.db.execute('UPDATE users SET quiet = 0 WHERE id = ? AND locked_by = ?',
                             (user.id, self.owner))
 
@@ -232,8 +236,15 @@ class Store:
 
     @locked
     def tracked_video_ids(self):
-        """全員の画面に出ている、配信中とこれからの配信を返す"""
+        """全員の画面に出ている配信を返す"""
         return [r['video_id'] for r in self.db.execute('SELECT DISTINCT video_id FROM streams')]
+
+    @locked
+    def past_streams(self, user_id, since):
+        """画面に出ている、since より後に始まって終わった配信を、save_result に渡す形で返す"""
+        return [tuple(r) for r in self.db.execute(
+            'SELECT video_id, title, start_at, live, host, members, channel, ended, started_at FROM streams'
+            ' WHERE user_id = ? AND ended AND max(start_at, started_at) >= ?', (user_id, since))]
 
     @locked
     def state(self, key):

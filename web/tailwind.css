@@ -67,6 +67,8 @@
   .checkbox input { @apply size-4.5 shrink-0 accent-primary; }
 
   .badge { @apply inline-flex w-fit shrink-0 items-center rounded-full border bg-card px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-muted-foreground; }
+  .badge-own { @apply border-transparent bg-foreground text-background; }
+  .badge-collab { @apply border-primary text-primary; }
   .badge-success { @apply border-transparent bg-success-soft text-success; }
   .badge-warning { @apply border-transparent bg-warning-soft text-warning; }
   .badge-destructive { @apply border-transparent bg-destructive-soft text-destructive; }
@@ -86,10 +88,31 @@
   .menu-panel { @apply absolute right-0 z-20 mt-2 w-64 rounded-md border bg-card p-1 shadow-md; }
   .menu-item { @apply flex min-h-11 w-full items-center rounded-sm px-3 text-left text-sm hover:bg-accent sm:min-h-9; }
 
-  .oshi dt { @apply mb-1.5 text-sm text-muted-foreground; }
+  /* メンバーの色は /members.css にある。暗い色や明るい色でも枠が見えるよう、文字の色を少し混ぜる */
+  .members label, .chips li, .celebrate, .who {
+    --member-line: color-mix(in oklab, var(--member, var(--color-primary)) 75%, var(--color-foreground));
+    --member-soft: color-mix(in oklab, var(--member, var(--color-primary)) 14%, var(--color-card));
+  }
+  .oshi dt { @apply mb-1.5 flex items-center gap-2 text-sm text-muted-foreground; }
   .oshi dd { @apply mb-4 last:mb-0; }
   .chips { @apply flex flex-wrap gap-1.5; }
-  .chips li { @apply rounded-full bg-primary-soft px-2.5 py-0.5 text-sm font-medium text-primary; }
+  .chips li { @apply rounded-full border text-sm font-medium; border-color: var(--member-line); background-color: var(--member-soft); }
+  .chips a { @apply flex min-h-9 flex-wrap items-center gap-x-1.5 px-3 py-1 sm:min-h-8; }
+  .chips a[href] { @apply hover:underline hover:underline-offset-4 rounded-full focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none; }
+  .chips .mark { @apply text-base leading-none; }
+  .chips small { @apply text-xs font-normal; }
+
+  .stream { @apply grid grid-cols-[7rem_1fr] gap-x-3 border-b px-4 py-3.5 last:border-b-0 sm:grid-cols-[4rem_10rem_1fr] sm:gap-x-4 sm:px-6; }
+  .stream-time { @apply col-start-2 mb-1 text-lg leading-none font-semibold tabular-nums sm:col-start-1 sm:row-start-1 sm:mb-0 sm:pt-0.5; }
+  .stream-thumb { @apply col-start-1 row-span-2 row-start-1 self-start sm:col-start-2 sm:row-span-1; }
+  .stream-thumb img { @apply aspect-video h-auto w-full rounded-md border bg-muted object-cover; }
+  .stream-body { @apply col-start-2 min-w-0 wrap-anywhere sm:col-start-3; }
+  /* 外のサイトは新しいタブで開く。配信や推しのリンクは数が多いので、印は付けない */
+  a[target="_blank"]:not(.stream a, .chips a)::after { content: "↗" / "（新しいタブで開きます）"; @apply ml-0.5 inline-block text-[0.85em] no-underline; }
+  .stream-who { @apply mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground; }
+  .who { @apply rounded-full border px-2 text-foreground; border-color: var(--member-line); background-color: var(--member-soft); }
+  .tags { @apply mt-0.5 flex flex-wrap gap-x-4 text-sm; }
+  .tags a { @apply py-1 text-muted-foreground underline-offset-4 hover:text-primary hover:underline; }
 
   .step { @apply flex gap-4; }
   .step h3 { @apply font-semibold; }
@@ -119,7 +142,11 @@
   .jump { @apply flex gap-2 overflow-x-auto px-4 py-2 sm:py-0 sm:flex-wrap sm:overflow-visible sm:px-0; }
   .jump a { @apply inline-flex whitespace-nowrap min-h-10 items-center rounded-full border bg-card px-3.5 text-sm font-medium transition-colors hover:bg-accent sm:min-h-8; }
   .members input { @apply size-4.5 shrink-0 accent-primary; }
-  .members label:has(:checked) { @apply border-primary bg-primary-soft; }
+  .members label:has(:checked), .celebrate { border-color: var(--member-line); background-color: var(--member-soft); }
+  .members label:has(:checked) small { @apply text-foreground/75; }
+  .mark { @apply shrink-0 text-lg leading-none whitespace-nowrap; }
+  .celebrate { @apply mb-6 rounded-lg border px-4 py-3; }
+  .celebrate b { @apply mx-1 font-semibold; }
   .members label:has(:focus-visible) { @apply ring-[3px] ring-ring/50; }
   .members input:focus-visible { @apply outline-none; }
 
