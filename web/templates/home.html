@@ -14,7 +14,8 @@
 </section>
 <section>
   <h2>Discord通知</h2>
-  <p>{{if .Settings.HasWebhook}}通知先を登録済みです。{{else}}通知先は登録されていません（任意）。{{end}}</p>
+  {{if .Settings.WebhookFailed}}<p class="alert" role="alert">通知先のウェブフックがDiscordで削除されたため、通知を止めています。もう一度登録してください。</p>
+  {{else}}<p>{{if .Settings.HasWebhook}}通知先を登録済みです。{{else}}通知先は登録されていません（任意）。{{end}}</p>{{end}}
   <p><a class="button secondary" href="/notifications">通知を設定</a></p>
 </section>
 <section>

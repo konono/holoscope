@@ -43,8 +43,6 @@ type Server struct {
 	store  *Store
 	google *Google
 	box    *Box
-	// calendarLock は、二重送信でカレンダーが2つ作られるのを防ぐ
-	calendarLock sync.Mutex
 
 	runner   *Runner
 	members  []Member
@@ -239,14 +237,34 @@ func (s *Server) callback(c *echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, "/")
 }
 
+// ensureCalendar は、カレンダーがなければ作る。アプリが複数動いていても、1人に1つだけにする
 func (s *Server) ensureCalendar(ctx context.Context, u *User) error {
-	s.calendarLock.Lock()
-	defer s.calendarLock.Unlock()
-	// 待っている間に、別のリクエストが作り終えている場合がある
-	calendarID, err := s.store.CalendarID(ctx, u.ID)
-	if err != nil || calendarID != "" {
-		return err
+	claim := rand.Text()
+	for deadline := time.Now().Add(calendarWait); ; {
+		calendarID, err := s.store.CalendarID(ctx, u.ID)
+		if err != nil || calendarID != "" {
+			return err
+		}
+		claimed, err := s.store.ClaimCalendar(ctx, u.ID, claim)
+		if err != nil {
+			return err
+		}
+		if claimed {
+			break
+		}
+		// 別のリクエストが作り終えるのを待つ
+		if time.Now().After(deadline) {
+			return errors.New("another request is still creating the calendar")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
+	// 途中で接続が切れても、作ったカレンダーの ID は必ず保存する
+	ctx = context.WithoutCancel(ctx)
+	defer s.store.ReleaseCalendar(ctx, u.ID, claim)
 	refreshToken, err := s.store.RefreshToken(ctx, u)
 	if err != nil {
 		return err
@@ -255,8 +273,11 @@ func (s *Server) ensureCalendar(ctx context.Context, u *User) error {
 	if err != nil {
 		return err
 	}
-	// 作成後に接続が切れても、作ったカレンダーの ID は必ず保存する
-	return s.store.SetCalendarID(context.WithoutCancel(ctx), u.ID, id)
+	if err := s.store.SetCalendarID(ctx, u.ID, claim, id); err != nil {
+		// 使われないカレンダーを利用者に残さない
+		return errors.Join(err, s.google.DeleteCalendar(ctx, refreshToken, id))
+	}
+	return nil
 }
 
 func (s *Server) createCalendar(c *echo.Context) error {
@@ -268,7 +289,7 @@ func (s *Server) createCalendar(c *echo.Context) error {
 	if err != nil {
 		slog.Error("could not create a calendar", "user", u.ID, "error", err)
 		return s.renderHome(c, http.StatusBadGateway, page{User: u,
-			Message: "カレンダーを作成できませんでした。時間をおいてもう一度お試しください。"})
+			Message: "カレンダーを作成できませんでした。時間をおいてもう一度お試しください。Googleカレンダーに空の「ホロライブ配信予定」ができていたら、削除してください。"})
 	}
 	s.runner.Request(u.ID)
 	return c.Redirect(http.StatusSeeOther, "/")

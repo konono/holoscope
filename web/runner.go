@@ -15,24 +15,33 @@ import (
 
 const (
 	syncInterval = 15 * time.Minute
-	syncTimeout  = 10 * time.Minute
+	// 応答しなくなった web_runner を止めるまでの時間
+	scheduledTimeout = 30 * time.Minute
+	manualTimeout    = 10 * time.Minute
+
+	// 送れなかった「もうすぐ開始」の通知を送り直す間隔。次の定期の同期では開始に間に合わない
+	resendInterval = time.Minute
+	resendTimeout  = 5 * time.Minute
 
 	// 1人が手動の同期と推しの保存で始められるのは、1時間にこの回数まで
 	requestLimit  = 10
 	requestWindow = time.Hour
 )
 
-// Runner は、Python の web_runner を15分ごとと、依頼された時に1つずつ起動する
+// Runner は、Python の web_runner を15分ごとと、依頼された時に起動する。
+// 定期と手動は同時に動くが、それぞれは1つずつしか動かさない
 type Runner struct {
 	store  *Store
 	config *Config
 	// exec は指定した利用者を同期する。fresh なら必ず最新の情報を取得する。テストで差し替える
 	exec func(ctx context.Context, ids []int64, fresh bool) error
+	// resend は、送れなかった通知を送り直す。テストで差し替える
+	resend func(ctx context.Context) error
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// 手動の同期の、待機中と実行中の利用者
 	pending map[int64]bool
 	running map[int64]bool
-	fresh   bool
 	// recent は、利用者ごとの最近の依頼の時刻
 	recent map[int64][]time.Time
 	wake   chan struct{}
@@ -43,6 +52,7 @@ func NewRunner(config *Config, store *Store) *Runner {
 		recent: map[int64][]time.Time{},
 		wake:   make(chan struct{}, 1)}
 	r.exec = r.command
+	r.resend = func(ctx context.Context) error { return r.start(ctx, resendTimeout, "--resend") }
 	return r
 }
 
@@ -78,7 +88,7 @@ func (r *Runner) RequestLimited(id int64) bool {
 	return true
 }
 
-// Busy は、同期の待機中か実行中なら true を返す
+// Busy は、手動の同期の待機中か実行中なら true を返す
 func (r *Runner) Busy(id int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -89,25 +99,47 @@ func nextSync(now time.Time) time.Time { return now.Truncate(syncInterval).Add(s
 
 // Loop は ctx が終わるまで動き続ける
 func (r *Runner) Loop(ctx context.Context) {
-	timer := time.NewTimer(time.Until(nextSync(time.Now())))
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			timer.Reset(time.Until(nextSync(time.Now())))
-			ids, err := r.store.SyncTargets(ctx, r.config.Allowed)
-			if err != nil {
-				slog.Error("could not list users to sync", "error", err)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Until(nextSync(time.Now()))):
+				r.runScheduled(ctx)
 			}
-			r.mu.Lock()
-			r.fresh = true
-			r.mu.Unlock()
-			r.Request(ids...)
-		case <-r.wake:
-			r.runPending(ctx)
 		}
+	})
+	wg.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-r.wake:
+				r.runPending(ctx)
+			}
+		}
+	})
+	wg.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(resendInterval):
+				r.resendNotices(ctx)
+			}
+		}
+	})
+	wg.Wait()
+}
+
+func (r *Runner) resendNotices(ctx context.Context) {
+	found, err := r.store.HasUnsentNotices(ctx)
+	if err == nil && found {
+		err = r.resend(ctx)
+	}
+	if err != nil && ctx.Err() == nil {
+		slog.Error("could not resend notices", "error", err)
 	}
 }
 
@@ -115,34 +147,54 @@ func (r *Runner) runPending(ctx context.Context) {
 	r.mu.Lock()
 	r.running, r.pending = r.pending, map[int64]bool{}
 	ids := slices.Sorted(maps.Keys(r.running))
-	fresh := r.fresh
-	r.fresh = false
 	r.mu.Unlock()
-	if len(ids) > 0 {
-		start := time.Now()
-		if err := r.exec(ctx, ids, fresh); err != nil && ctx.Err() == nil {
-			slog.Error("sync failed", "error", err)
-			if err := r.store.MarkSyncFailed(ctx, ids, start); err != nil {
-				slog.Error("could not save the sync failure", "error", err)
-			}
-		}
-		slog.Info("sync finished", "users", len(ids), "ms", time.Since(start).Milliseconds())
-	}
+	r.run(ctx, ids, false)
 	r.mu.Lock()
 	r.running = map[int64]bool{}
 	r.mu.Unlock()
 }
 
+func (r *Runner) runScheduled(ctx context.Context) {
+	ids, err := r.store.SyncTargets(ctx, r.config.Allowed)
+	if err != nil {
+		slog.Error("could not list users to sync", "error", err)
+		return
+	}
+	r.run(ctx, ids, true)
+}
+
+func (r *Runner) run(ctx context.Context, ids []int64, fresh bool) {
+	if len(ids) == 0 {
+		return
+	}
+	start := time.Now()
+	if err := r.exec(ctx, ids, fresh); err != nil && ctx.Err() == nil {
+		slog.Error("sync failed", "error", err)
+		if err := r.store.MarkSyncFailed(ctx, ids, start); err != nil {
+			slog.Error("could not save the sync failure", "error", err)
+		}
+	}
+	slog.Info("sync finished", "scheduled", fresh, "users", len(ids), "ms", time.Since(start).Milliseconds())
+}
+
 func (r *Runner) command(ctx context.Context, ids []int64, fresh bool) error {
-	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
-	defer cancel()
-	args := slices.Clone(r.config.RunnerCommand[1:])
+	timeout := manualTimeout
+	var args []string
 	if fresh {
+		timeout = scheduledTimeout
 		args = append(args, "--fresh")
 	}
 	for _, id := range ids {
 		args = append(args, strconv.FormatInt(id, 10))
 	}
+	return r.start(ctx, timeout, args...)
+}
+
+// start は web_runner を起動し、終わるまで待つ
+func (r *Runner) start(ctx context.Context, timeout time.Duration, args ...string) error {
+	args = append(slices.Clone(r.config.RunnerCommand[1:]), args...)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, r.config.RunnerCommand[0], args...)
 	cmd.Dir = r.config.RunnerDir
 	// 秘密情報は、引数ではなく環境変数で渡す

@@ -11,3 +11,9 @@ def config():
         general=GeneralConfiguration(),
         holodule=HoloduleConfiguration(holomenbers=['猫又おかゆ']),
         google_calendar=GoogleCalendarConfiguration(calendar_id='cal'))
+
+
+@pytest.fixture
+def world(tmp_path):
+    from test_web_runner import World
+    return World(tmp_path / 'test.db')

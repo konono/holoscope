@@ -16,6 +16,10 @@ const (
 	// 手動の同期は、この間隔を空けないと受け付けない
 	manualSyncInterval = 30 * time.Second
 	shownStreams       = 10
+
+	// Google の応答を待つ時間 (トークンの更新と作成で最大30秒) より十分に長くする
+	calendarClaimLifetime = 2 * time.Minute
+	calendarWait          = 40 * time.Second
 )
 
 var jst = time.FixedZone("JST", 9*60*60)
@@ -92,6 +96,14 @@ func (s *Store) SyncTargets(ctx context.Context, allowed func(email string) bool
 		}
 	}
 	return ids, rows.Err()
+}
+
+// HasUnsentNotices は、送れなかった「もうすぐ開始」の通知のうち、配信がまだ始まっていないものがあれば true を返す
+func (s *Store) HasUnsentNotices(ctx context.Context) (found bool, err error) {
+	now := time.Now().Unix()
+	err = s.db.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM soon_sent WHERE retry_at BETWEEN 1 AND ? AND start_at > ?)", now, now).Scan(&found)
+	return found, err
 }
 
 // MarkSyncFailed は、web_runner が結果を書けずに終わった利用者を失敗にする

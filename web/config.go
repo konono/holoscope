@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -73,6 +74,9 @@ func LoadConfig() (*Config, error) {
 	}
 	// 使うのは web_runner だけだが、設定漏れに起動時に気づけるよう確認する
 	required("YOUTUBE_API_KEY")
+	if n, err := strconv.Atoi(optional("SYNC_THREADS", "5")); err != nil || n < 1 || n > 64 {
+		errs = append(errs, errors.New("SYNC_THREADS must be a number from 1 to 64"))
+	}
 	c.AllowedEmails, c.AllowAll = parseAllowedEmails(required("ALLOWED_EMAILS"))
 	return c, errors.Join(errs...)
 }

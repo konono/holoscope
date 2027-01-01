@@ -42,6 +42,14 @@ YouTube API の利用枠 (1日10,000) を守るため、次のようにしてい
 - 手動の同期と推しの保存では、5分以内に取得した情報があれば使い回す。始められるのは1人1時間に10回まで
 - 1日の消費が5,000を超えたら、手動の同期では新しく取得しない
 
+カレンダーは `SYNC_THREADS` 人分 (初期値5、最大64) を同時に更新します。登録済みの予定を DB にも控え、変更がある人だけ Google につなぎます。控えは1日に1回、手動の同期では毎回、Google から読み直します。
+
+大人数での所要時間は、偽の Google を相手に測れます。
+
+```
+uv run python tests/load_web_runner.py --users 1000 --threads 5
+```
+
 1. Lambda 版とは別の Google Cloud プロジェクトを作り、Google Calendar API を有効にする
 2. 「ウェブ アプリケーション」の OAuth クライアントを作り、リダイレクト URI に `http://localhost:8080/auth/callback` を登録する
 3. 次を実行し、`web/.env` にクライアント ID、シークレット、利用する人のメールアドレス、YouTube の API キーを書く

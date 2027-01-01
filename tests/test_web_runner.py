@@ -84,12 +84,13 @@ class FakeCalendar:
 
     def insert(self, calendarId, body):
         def action():
-            self.items[f'e{len(self.log)}'] = body
-            return body
+            event_id = f'e{len(self.log)}'
+            self.items[event_id] = body
+            return {'id': event_id, **body}
         return self._do('insert', action, self.fail_insert)
 
     def update(self, calendarId, eventId, body):
-        return self._do('update', lambda: self.items.update({eventId: body}) or body)
+        return self._do('update', lambda: self.items.update({eventId: body}) or {'id': eventId, **body})
 
     def delete(self, calendarId, eventId):
         return self._do('delete', lambda: self.items.pop(eventId))
@@ -151,7 +152,8 @@ class World:
                                raise_for_status=lambda: None)
 
     def _post(self, url, json, **_):
-        self.sent.append((url.rsplit('/', 1)[1], json['content'].split('\n')[0]))
+        for message in json['content'].split('\n\n'):
+            self.sent.append((url.rsplit('/', 1)[1], message.split('\n')[0]))
         return SimpleNamespace(ok=True)
 
     def run(self, *user_ids, fresh=True):
@@ -163,13 +165,11 @@ class World:
         with patch.object(runner, 'build', return_value=self.youtube), \
                 patch.object(runner, 'build_calendar', self._connect), \
                 patch('requests.get', self._get), patch('requests.post', self._post):
-            runner.run(list(user_ids), env, fresh)
+            if user_ids:
+                runner.run(list(user_ids), env, fresh)
+            else:
+                runner.resend(env)
         return [text for _, text in self.sent]
-
-
-@pytest.fixture
-def world(tmp_path):
-    return World(tmp_path / 'test.db')
 
 
 def vid(n):
@@ -329,7 +329,7 @@ def test_refresh_errors():
     for message, expected in cases.items():
         with patch.object(sync.Credentials, 'refresh', side_effect=RefreshError(message)):
             with pytest.raises(expected):
-                sync.build_calendar('r', 'i', 's')
+                sync.build_calendar('r', 'i', 's', None, None)
 
 
 def test_missing_database_is_not_created(tmp_path):
