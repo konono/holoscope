@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -40,7 +42,7 @@ func TestSavingFavoritesStartsSync(t *testing.T) {
 	a.store.db.Exec("INSERT INTO streams VALUES (1, 'live0000000', '<b>Live</b>', 1, 1), (1, 'next0000000', 'Next', 1798801200, 0)")
 	_, body = b.do("GET", "/", nil)
 	check(t, len(*calls) == 1 && strings.Contains(body, "に同期しました") && strings.Contains(body, "次は") && !strings.Contains(body, `http-equiv="refresh"`), body)
-	check(t, strings.Contains(body, "配信中") && strings.Contains(body, "&lt;b&gt;Live") && strings.Contains(body, "1月1日 20:00"), body)
+	check(t, strings.Contains(body, "配信中") && strings.Contains(body, "&lt;b&gt;Live") && strings.Contains(body, "1月1日（金）</h3>") && strings.Contains(body, ">20:00<"), body)
 	check(t, strings.Index(body, "Live&lt;") < strings.Index(body, ">Next<"), "live streams come first")
 }
 
@@ -233,4 +235,45 @@ func TestResendCommand(t *testing.T) {
 	a.config.RunnerDir = t.TempDir()
 	a.config.RunnerCommand = []string{"sh", "-c", `test "$*" = "--resend"`, "sh"}
 	check(t, a.server.runner.resend(t.Context()) == nil, "should start web_runner with --resend")
+}
+
+func TestStreamsAreGroupedByDay(t *testing.T) {
+	now := time.Now()
+	s := SyncState{Streams: []Stream{{Title: "Ch: A", StartAt: now, Live: true}, {Title: "x", StartAt: now},
+		{Title: "y", StartAt: now}, {Title: "z", StartAt: now.AddDate(0, 0, 1)}}}
+	days := s.Days()
+	check(t, len(days) == 3 && days[0].Label == "配信中" && days[0].Live && len(days[1].Streams) == 2, "live, today, tomorrow")
+	check(t, s.Streams[0].Channel() == "Ch" && s.Streams[0].Name() == "A" && s.Streams[1].Channel() == "" && s.Streams[1].Name() == "x", "split the title")
+	ambiguous := Stream{Title: "A: B: C"}
+	check(t, ambiguous.Channel() == "" && ambiguous.Name() == "A: B: C", "do not guess where the channel name ends")
+	at := time.Date(2027, 1, 1, 15, 30, 0, 0, time.UTC) // 日本時間では翌日の0時30分
+	check(t, dayLabel(at, at.Add(-time.Hour)) == "明日 1月2日（土）" && dayLabel(at, at) == "今日 1月2日（土）" &&
+		dayLabel(at, at.AddDate(0, 0, -3)) == "1月2日（土）", "labels use Japan time")
+}
+
+func TestHomeDoesNotClaimNoStreamsAfterAProblem(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.store.SaveFavorites(t.Context(), 1, []string{a.server.members[0].ChannelID})
+	for status, none := range map[string]bool{"ok": true, "partial": false, "error": false} {
+		a.store.db.Exec("UPDATE users SET sync_status = ?, synced_at = ?", status, time.Now().Unix())
+		_, body := b.do("GET", "/", nil)
+		check(t, strings.Contains(body, "配信予定はありません") == none, status)
+		check(t, strings.Contains(body, "配信予定を表示できません") != none, status)
+	}
+}
+
+func TestGuidesPointToExistingPlaces(t *testing.T) {
+	a, b, _ := memberApp(t)
+	_, home := b.do("GET", "/", nil)
+	check(t, strings.Contains(home, "はじめかた") && !strings.Contains(home, "したいことから選ぶ"), "show the steps first")
+	a.store.SaveFavorites(t.Context(), 1, []string{a.server.members[0].ChannelID})
+	_, home = b.do("GET", "/", nil)
+	check(t, !strings.Contains(home, "はじめかた") && strings.Contains(home, "したいことから選ぶ"), "then show what can be done")
+	_, notifications := b.do("GET", "/notifications", nil)
+	resp, help := b.do("GET", "/help", nil)
+	check(t, resp.StatusCode == http.StatusOK, "help")
+	links := regexp.MustCompile(`href="(?:/help)?#([a-z]+)"`)
+	for _, link := range links.FindAllStringSubmatch(home+notifications+strings.ReplaceAll(help, `"#main"`, ""), -1) {
+		check(t, link[1] == "main" || strings.Contains(help, `id="`+link[1]+`"`), "missing section: "+link[1])
+	}
 }

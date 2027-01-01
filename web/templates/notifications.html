@@ -1,34 +1,44 @@
 {{template "header" .}}
+<div class="mx-auto max-w-2xl">
 <h1>Discord通知</h1>
-{{with .Message}}<p class="alert" role="alert">{{.}}</p>{{end}}
-{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
-<section>
-  <h2>通知先</h2>
-  {{if .Settings.HasWebhook}}
-  <p>登録済みです。</p>
-  <div class="actions">
-    <form method="post" action="/notifications/test"><button class="button secondary">テスト通知を送る</button></form>
-    <form method="post" action="/notifications/webhook/remove"><button class="button danger">解除する</button></form>
+<p class="mt-2 mb-6 text-muted-foreground">推しの配信が増えた時や始まる時に、あなたのDiscordチャンネルへメッセージを送ります。始まる前に知りたいだけなら、<a class="link underline" href="/help#remind">Googleカレンダーの通知</a>でも足ります。</p>
+{{template "messages" .}}
+<section class="card mb-6">
+  <div class="card-header"><h2>通知先</h2>{{if .Settings.HasWebhook}}<span class="badge badge-success">登録済み</span>{{else}}<span class="badge">未設定</span>{{end}}</div>
+  <div class="card-content">
+    {{if .Settings.HasWebhook}}
+    <div class="mb-6 flex flex-wrap gap-3">
+      <form method="post" action="/notifications/test"><button class="btn btn-outline">テスト通知を送る</button></form>
+      <form method="post" action="/notifications/webhook/remove"><button class="btn btn-destructive">解除する</button></form>
+    </div>
+    {{else}}
+    <p class="mb-3">「ウェブフック」という、チャンネルの送り先URLを登録します。パソコンでの手順です。</p>
+    <ol class="mb-6 list-decimal space-y-1.5 pl-6 marker:text-muted-foreground">
+      <li>Discordで、通知を受け取りたいサーバーの「サーバー設定」→「連携サービス」を開く</li>
+      <li>「ウェブフックを作成」を押し、送り先のチャンネルを選ぶ</li>
+      <li>「ウェブフックURLをコピー」を押し、下の欄に貼り付ける</li>
+    </ol>
+    {{end}}
+    <form method="post" action="/notifications/webhook">
+      <label class="label" for="webhook">{{if .Settings.HasWebhook}}別の通知先に変える{{else}}ウェブフックURL{{end}}</label>
+      <input class="input" type="url" id="webhook" name="webhook" required autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" aria-describedby="webhook-help">
+      <p class="hint mt-2 mb-4" id="webhook-help">このURLを知っている人は、誰でもそのチャンネルに投稿できます。ほかの人に見せないでください。</p>
+      <button class="btn btn-primary">登録する</button>
+    </form>
   </div>
-  {{else}}
-  <p>通知は任意です。登録しなくても、カレンダーには予定が入ります。</p>
-  {{end}}
-  <form method="post" action="/notifications/webhook">
-    <label for="webhook">{{if .Settings.HasWebhook}}別の通知先に変える{{else}}ウェブフックURL{{end}}</label>
-    <input type="url" id="webhook" name="webhook" required autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" aria-describedby="webhook-help">
-    <p class="note" id="webhook-help">Discordの「チャンネルの編集」→「連携サービス」→「ウェブフック」で作り、URLをコピーします。</p>
-    <button class="button">登録する</button>
-  </form>
 </section>
-<form method="post" action="/notifications">
+<form class="card" method="post" action="/notifications">
   <fieldset>
-    <legend>通知の種類</legend>
-    <label><input type="checkbox" name="added" value="1"{{if .Settings.Notify.Added}} checked{{end}}> 新しい配信が追加された時</label>
-    <label><input type="checkbox" name="changed" value="1"{{if .Settings.Notify.Changed}} checked{{end}}> 開始時刻が変わった時</label>
-    <label><input type="checkbox" name="soon" value="1"{{if .Settings.Notify.Soon}} checked{{end}}> もうすぐ始まる時</label>
-    <label><input type="checkbox" name="started" value="1"{{if .Settings.Notify.Started}} checked{{end}}> 配信が始まった時</label>
-    <p><button class="button">保存する</button></p>
+    <legend class="float-left w-full border-b px-6 py-4 text-lg leading-snug font-semibold">通知の種類</legend>
+    <div class="clear-both px-6 py-3">
+      {{if not .Settings.HasWebhook}}<p class="hint py-2">通知先を登録すると、選んだ種類の通知が届きます。</p>{{end}}
+      <label class="checkbox py-2.5"><input type="checkbox" name="added" value="1"{{if .Settings.Notify.Added}} checked{{end}}> 新しい配信が追加された時</label>
+      <label class="checkbox py-2.5"><input type="checkbox" name="changed" value="1"{{if .Settings.Notify.Changed}} checked{{end}}> 開始時刻が変わった時</label>
+      <label class="checkbox py-2.5"><input type="checkbox" name="soon" value="1"{{if .Settings.Notify.Soon}} checked{{end}}> もうすぐ始まる時（開始の15分前から直前まで）</label>
+      <label class="checkbox py-2.5"><input type="checkbox" name="started" value="1"{{if .Settings.Notify.Started}} checked{{end}}> 配信が始まった時</label>
+    </div>
   </fieldset>
+  <div class="border-t px-6 py-4"><button class="btn btn-primary">保存する</button></div>
 </form>
-<p><a href="/">ホームへ戻る</a></p>
+</div>
 {{template "footer" .}}

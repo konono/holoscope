@@ -1,9 +1,11 @@
 {{template "admin-header" .}}
+<p class="mb-5"><a class="link text-sm" href="/admin/users">利用者の一覧へ戻る</a></p>
 {{with .Target}}
-<section>
-  <h2 class="wrap">{{.Email}}{{if .Admin}}（管理者）{{end}}</h2>
+<div class="grid items-start gap-6 lg:grid-cols-2">
+<section class="card">
+  <div class="card-header"><h2 class="min-w-0 wrap-anywhere">{{.Email}}{{if .Admin}}（管理者）{{end}}</h2>{{template "user-status" .}}</div>
+  <div class="card-content">
   <dl class="facts">
-    <dt>状態</dt><dd>{{if .Problem}}<span class="alert">{{.Status}}</span>{{else}}{{.Status}}{{end}}</dd>
     <dt>番号</dt><dd>{{.ID}}</dd>
     <dt>登録日時</dt><dd>{{.CreatedAt}}</dd>
     <dt>最後のログイン</dt><dd>{{.LastLogin}}</dd>
@@ -12,31 +14,34 @@
     <dt>推しの人数</dt><dd>{{.Favorites}}</dd>
     <dt>Discord通知</dt><dd>{{if .Webhook}}利用中{{else}}なし{{end}}</dd>
   </dl>
-  {{if and .CalendarID .Invited (not .Blocked)}}<form method="post" action="/admin/users/{{.ID}}/sync"><button class="button secondary">今すぐ同期</button></form>{{end}}
+  {{if and .CalendarID .Invited (not .Blocked)}}<form class="mt-6" method="post" action="/admin/users/{{.ID}}/sync"><button class="btn btn-outline">今すぐ同期</button></form>{{end}}
+  </div>
 </section>
 {{if .Admin}}
-<p class="note">管理者は、停止も削除もできません。</p>
+<p class="card card-content text-muted-foreground">管理者は、停止も削除もできません。</p>
 {{else}}
-<section>
-  <h2>利用の停止</h2>
-  {{if .Blocked}}
-  <p>停止中です。再開すると、次の自動同期から予定の更新が始まります。</p>
-  <form method="post" action="/admin/users/{{.ID}}/unblock"><button class="button">利用を再開する</button></form>
-  {{else}}
-  <p>ログイン、予定の更新、通知を止めます。登録した情報とカレンダーは残り、いつでも再開できます。</p>
-  <form method="post" action="/admin/users/{{.ID}}/block"><button class="button danger">利用を停止する</button></form>
-  {{end}}
-</section>
-<section>
-  <h2>削除</h2>
-  <p>保存している情報をすべて削除し、Googleとの連携を解除します。元には戻せません。本人のGoogleカレンダーは残ります。</p>
-  <p class="note">招待されている人は、もう一度登録できます。登録させたくない場合は、招待も取り消してください。停止中の人を削除すると、停止も解除されます。</p>
-  <form method="post" action="/admin/users/{{.ID}}/delete">
-    <label><input type="checkbox" name="confirm" value="1" required> この利用者を完全に削除する</label>
-    <button class="button danger">削除する</button>
-  </form>
+<section class="card divide-y divide-border">
+  <div class="card-content">
+    <h2 class="mb-2">利用の停止</h2>
+    {{if .Blocked}}
+    <p class="mb-4">停止中です。再開すると、次の自動同期から予定の更新が始まります。</p>
+    <form method="post" action="/admin/users/{{.ID}}/unblock"><button class="btn btn-primary">利用を再開する</button></form>
+    {{else}}
+    <p class="mb-4">ログイン、予定の更新、通知を止めます。登録した情報とカレンダーは残り、いつでも再開できます。</p>
+    <form method="post" action="/admin/users/{{.ID}}/block"><button class="btn btn-destructive">利用を停止する</button></form>
+    {{end}}
+  </div>
+  <div class="card-content pt-6">
+    <h2 class="mb-2">削除</h2>
+    <p>保存している情報をすべて削除し、Googleとの連携を解除します。元には戻せません。本人のGoogleカレンダーは残ります。</p>
+    <p class="hint mt-2">招待されている人は、もう一度登録できます。登録させたくない場合は、招待も取り消してください。停止中の人を削除すると、停止も解除されます。</p>
+    <form class="mt-4" method="post" action="/admin/users/{{.ID}}/delete">
+      <label class="checkbox mb-4"><input type="checkbox" name="confirm" value="1" required> この利用者を完全に削除する</label>
+      <button class="btn btn-destructive">削除する</button>
+    </form>
+  </div>
 </section>
 {{end}}
+</div>
 {{end}}
-<p><a href="/admin/users">一覧へ戻る</a></p>
 {{template "footer" .}}

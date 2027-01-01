@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -30,7 +32,58 @@ type Stream struct {
 	Live           bool
 }
 
-func (s Stream) Start() string { return s.StartAt.In(jst).Format("1月2日 15:04") }
+func (s Stream) Time() string { return s.StartAt.In(jst).Format("15:04") }
+
+// Channel と Name は、web_runner が「チャンネル名: タイトル」の形で保存したものを分ける。
+// 区切りが1つに決まらない時は、間違った所で分けないよう、全体を Name にする
+func (s Stream) Channel() string { channel, _ := s.split(); return channel }
+func (s Stream) Name() string    { _, name := s.split(); return name }
+
+func (s Stream) split() (channel, name string) {
+	if strings.Count(s.Title, ": ") != 1 {
+		return "", s.Title
+	}
+	channel, name, _ = strings.Cut(s.Title, ": ")
+	return channel, name
+}
+
+// streamDay は、ホームで同じ見出しの下に並べる配信
+type streamDay struct {
+	Label   string
+	Live    bool
+	Streams []Stream
+}
+
+var weekdays = [...]string{"日", "月", "火", "水", "木", "金", "土"}
+
+func dayLabel(at, now time.Time) string {
+	at, now = at.In(jst), now.In(jst)
+	label := fmt.Sprintf("%d月%d日（%s）", at.Month(), at.Day(), weekdays[at.Weekday()])
+	switch at.Format(time.DateOnly) {
+	case now.Format(time.DateOnly):
+		return "今日 " + label
+	case now.AddDate(0, 0, 1).Format(time.DateOnly):
+		return "明日 " + label
+	}
+	return label
+}
+
+// Days は、配信中と日付ごとにまとめる。Streams は表示する順に並んでいる
+func (s SyncState) Days() []streamDay {
+	var days []streamDay
+	for _, stream := range s.Streams {
+		label := "配信中"
+		if !stream.Live {
+			label = dayLabel(stream.StartAt, time.Now())
+		}
+		if len(days) == 0 || days[len(days)-1].Label != label {
+			days = append(days, streamDay{Label: label, Live: stream.Live})
+		}
+		last := &days[len(days)-1]
+		last.Streams = append(last.Streams, stream)
+	}
+	return days
+}
 
 // SyncState は、ホームに出す同期の状態
 type SyncState struct {

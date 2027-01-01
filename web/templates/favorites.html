@@ -1,13 +1,17 @@
 {{template "header" .}}
 <h1>推しを選ぶ</h1>
-<p>選んだ推しの配信と、タイトルや概要欄に推しが載っているコラボ配信が対象です。</p>
+<p class="mt-2 mb-6 max-w-2xl text-muted-foreground">保存すると、選んだ推しの配信がGoogleカレンダーに入ります。ほかのチャンネルでのコラボも、タイトルや概要欄に推しが載っていれば入ります。</p>
 <form method="post" action="/favorites">
-  <p class="filter" hidden><label for="filter">名前で絞り込む</label><input type="search" id="filter" autocomplete="off"></p>
+  <div class="filter mb-5 max-w-sm" hidden><label class="label" for="filter">名前で絞り込む</label><input class="input" type="search" id="filter" autocomplete="off"></div>
   <div class="members">
     {{range .Members}}<label><input type="checkbox" name="channel" value="{{.ChannelID}}"{{if index $.Settings.Favorites .ChannelID}} checked{{end}}> {{.Name}}</label>
     {{end}}
   </div>
-  <p class="actions sticky"><button class="button">保存する</button> <a href="/">やめる</a></p>
+  <p class="py-12 text-center text-muted-foreground" id="no-match" hidden>該当する名前がありません。</p>
+  <div class="sticky bottom-0 mt-6 flex items-center gap-3 border-t bg-background py-4">
+    <button class="btn btn-primary">保存する</button><a class="btn btn-outline" href="/">やめる</a>
+    <p class="ml-auto text-sm text-muted-foreground tabular-nums" id="count" role="status"></p>
+  </div>
 </form>
 <script src="/filter.js"></script>
 {{template "footer" .}}

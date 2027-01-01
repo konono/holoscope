@@ -110,12 +110,16 @@ type settingsPage struct {
 var notices = map[string]string{
 	"favorites": "推しを保存しました。",
 	"later":     "推しを保存しました。同期の回数が上限に達したため、次の自動同期で反映します。",
-	"limited":   "同期の回数が上限に達しました。次の自動同期をお待ちください。",
-	"recent":    "さきほど同期したばかりです。30秒ほど空けてお試しください。",
 	"notify":    "通知の種類を保存しました。",
-	"webhook":   "Discordの通知先を登録しました。",
+	"webhook":   "Discordの通知先を登録しました。「テスト通知を送る」で、届くか確かめてください。",
 	"removed":   "Discordの通知先を解除しました。",
 	"test":      "テスト通知を送りました。Discordを確認してください。",
+}
+
+// 頼まれたことができなかった時
+var noticeErrors = map[string]string{
+	"limited": "同期の回数が上限に達しました。次の自動同期をお待ちください。",
+	"recent":  "さきほど同期したばかりです。30秒ほど空けてお試しください。",
 }
 
 func (s *Server) renderSettings(c *echo.Context, status int, name, title, message string) error {

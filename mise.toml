@@ -77,6 +77,24 @@ set +a
 exec go run .
 """
 
+[tasks.web-css]
+description = "Build web/static/style.css with Tailwind CSS"
+dir = "web"
+tools = { "github:tailwindlabs/tailwindcss" = "4.3.5" }
+run = "tailwindcss --input tailwind.css --output static/style.css --minify"
+
+[tasks.web-css-check]
+description = "Check that web/static/style.css is up to date"
+dir = "web"
+tools = { "github:tailwindlabs/tailwindcss" = "4.3.5" }
+run = """
+set -eu
+built=$(mktemp)
+trap 'rm -f "$built"' EXIT
+tailwindcss --input tailwind.css --output "$built" --minify
+cmp "$built" static/style.css || { echo "Run: mise run web-css"; exit 1; }
+"""
+
 [tasks.web-image]
 description = "Build the container image for the web app and check that it works"
 run = """

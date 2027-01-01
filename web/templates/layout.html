@@ -5,18 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} | holoscope</title>
 {{with .Refresh}}<meta http-equiv="refresh" content="{{.}};url=/">
-{{end}}<link rel="stylesheet" href="/style.css">
+{{end}}<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header>
-  <a class="brand" href="/">holoscope</a>
-  {{with .User}}<form method="post" action="/logout">{{if .Admin}}<a href="/admin">管理</a>{{end}}<span>{{.Email}}</span><button class="link">ログアウト</button></form>{{end}}
+<a class="btn btn-primary sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-30 focus:px-4 focus:py-2" href="#main">本文へ進む</a>
+<header class="border-b bg-card sm:sticky sm:top-0 sm:z-10">
+  <div class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 px-4 sm:flex-nowrap sm:px-6">
+    <a class="flex h-16 shrink-0 items-center" href="/" aria-label="holoscope ホーム"><span class="{{if .User}}h-8{{else}}h-10{{end}}">{{template "logo"}}</span></a>
+    {{with .User}}
+    <nav class="order-last flex w-full gap-1 overflow-x-auto pb-2 sm:order-none sm:w-auto sm:pb-0" aria-label="メイン">
+      <a class="nav-link" href="/"{{if eq $.Title "ホーム"}} aria-current="page"{{end}}>ホーム</a>
+      <a class="nav-link" href="/favorites"{{if eq $.Title "推しを選ぶ"}} aria-current="page"{{end}}>推しを選ぶ</a>
+      <a class="nav-link" href="/notifications"{{if eq $.Title "Discord通知"}} aria-current="page"{{end}}>通知</a>
+      <a class="nav-link" href="/help"{{if eq $.Title "使い方"}} aria-current="page"{{end}}>使い方</a>
+      {{if .Admin}}<a class="nav-link" href="/admin"{{if eq $.Title "管理" "利用者" "利用者の詳細" "招待"}} aria-current="true"{{end}}>管理</a>{{end}}
+    </nav>
+    <details class="menu relative ml-auto">
+      <summary aria-label="アカウント"><span class="flex size-10 items-center justify-center rounded-full bg-muted text-sm font-medium uppercase" aria-hidden="true">{{printf "%.1s" .Email}}</span></summary>
+      <div class="menu-panel">
+        <p class="border-b px-3 pt-1 pb-3 text-sm wrap-anywhere text-muted-foreground">{{.Email}}</p>
+        <form class="pt-2" method="post" action="/logout"><button class="menu-item">ログアウト</button></form>
+        <a class="menu-item text-destructive" href="/account/delete">退会する</a>
+      </div>
+    </details>
+    {{end}}
+  </div>
 </header>
-{{with announcement}}<p class="notice announcement" role="status">{{.}}</p>{{end}}
-<main>
+{{with announcement}}<div class="announcement border-b bg-warning-soft text-warning" role="status"><p class="mx-auto max-w-6xl px-4 py-3 wrap-anywhere whitespace-pre-line sm:px-6">{{.}}</p></div>{{end}}
+<main id="main" class="mx-auto w-full max-w-6xl grow px-4 py-8 sm:px-6 sm:py-10">
 {{end}}
 {{define "footer"}}</main>
-<footer><a href="/terms">利用規約</a> <a href="/policy">プライバシーポリシー</a></footer>
+<footer class="border-t text-sm text-muted-foreground">
+  <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-8 gap-y-2 px-4 py-6 sm:px-6">
+    <div class="space-y-2"><a class="inline-flex h-6 text-foreground" href="/" aria-label="holoscope ホーム">{{template "logo"}}</a><p>非公式のファンサービスです。カバー株式会社とは関係ありません。</p></div>
+    <p class="flex flex-wrap gap-x-6 gap-y-2"><a class="hover:text-foreground hover:underline" href="/help">使い方</a> <a class="hover:text-foreground hover:underline" href="/terms">利用規約</a> <a class="hover:text-foreground hover:underline" href="/policy">プライバシーポリシー</a></p>
+  </div>
+</footer>
 </body>
 </html>
 {{end}}
+{{define "messages"}}{{with .Message}}<div class="alert alert-destructive" role="alert">{{template "icon-warning"}}<p>{{.}}</p></div>{{end}}
+{{with .Notice}}<div class="alert alert-success" role="status">{{template "icon-check"}}<p>{{.}}</p></div>{{end}}{{end}}
