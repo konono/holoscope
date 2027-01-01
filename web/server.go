@@ -46,14 +46,15 @@ type Server struct {
 	// calendarLock は、二重送信でカレンダーが2つ作られるのを防ぐ
 	calendarLock sync.Mutex
 
+	runner   *Runner
 	members  []Member
 	discord  *http.Client
 	testLock sync.Mutex
 	lastTest map[int64]time.Time
 }
 
-func NewServer(config *Config, store *Store, google *Google, box *Box, members []Member) *Server {
-	return &Server{config: config, store: store, google: google, box: box, members: members,
+func NewServer(config *Config, store *Store, google *Google, box *Box, runner *Runner, members []Member) *Server {
+	return &Server{config: config, store: store, google: google, box: box, runner: runner, members: members,
 		discord: newDiscordClient(), lastTest: map[int64]time.Time{}}
 }
 
@@ -70,6 +71,8 @@ type page struct {
 	Message string
 	// Reconnect が true なら、Google への再接続を案内する
 	Reconnect bool
+	// Refresh が0でなければ、その秒数でページを読み込み直す
+	Refresh int
 }
 
 func (s *Server) Handler() http.Handler {
@@ -95,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 
 	member := e.Group("", s.requireUser)
 	member.POST("/calendar", s.createCalendar)
+	member.POST("/sync", s.syncNow)
 	member.GET("/favorites", s.favorites)
 	member.POST("/favorites", s.saveFavorites)
 	member.GET("/notifications", s.notifications)
@@ -130,9 +134,17 @@ func (s *Server) renderHome(c *echo.Context, status int, p page) error {
 	if err != nil {
 		return err
 	}
+	state, err := s.store.SyncState(c.Request().Context(), p.User.ID)
+	if err != nil {
+		return err
+	}
+	if state.Busy = s.runner.Busy(p.User.ID); state.Busy && status == http.StatusOK {
+		p.Refresh = 3
+	}
+	p.Reconnect = p.Reconnect || state.Status == syncDisconnected && !state.Busy
 	p.Title = "ホーム"
 	return c.Render(status, "home.html", settingsPage{page: p, Settings: v, Members: s.members,
-		Notice: notices[c.QueryParam("done")]})
+		Notice: notices[c.QueryParam("done")], Sync: state})
 }
 
 func (s *Server) login(c *echo.Context) error {
@@ -221,6 +233,9 @@ func (s *Server) callback(c *echo.Context) error {
 		// ログインは成立しているため、ホームに出るボタンからやり直せる
 		slog.Error("could not create a calendar", "user", u.ID, "error", err)
 	}
+	if state, err := s.store.SyncState(ctx, u.ID); err == nil && state.Status == syncDisconnected {
+		s.runner.Request(u.ID)
+	}
 	return c.Redirect(http.StatusSeeOther, "/")
 }
 
@@ -255,6 +270,7 @@ func (s *Server) createCalendar(c *echo.Context) error {
 		return s.renderHome(c, http.StatusBadGateway, page{User: u,
 			Message: "カレンダーを作成できませんでした。時間をおいてもう一度お試しください。"})
 	}
+	s.runner.Request(u.ID)
 	return c.Redirect(http.StatusSeeOther, "/")
 }
 

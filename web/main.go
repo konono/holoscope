@@ -38,7 +38,8 @@ func run() error {
 	}
 	defer store.Close()
 
-	app := NewServer(config, store, NewGoogle(config, googleEndpoints), box, members)
+	runner := NewRunner(config, store)
+	app := NewServer(config, store, NewGoogle(config, googleEndpoints), box, runner, members)
 	server := &http.Server{
 		Addr:              config.Listen,
 		Handler:           app.Handler(),
@@ -51,6 +52,9 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	runnerDone := make(chan struct{})
+	go func() { runner.Loop(ctx); close(runnerDone) }()
+	defer func() { stop(); <-runnerDone }()
 	failed := make(chan error, 1)
 	go func() { failed <- server.ListenAndServe() }()
 	slog.Info("started", "listen", config.Listen, "url", config.BaseURL.String())

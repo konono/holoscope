@@ -1,0 +1,177 @@
+"""ホロジュールと YouTube から取得した結果を、全員で使い回す"""
+
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import requests
+
+from holoscope.importer_plugin.holodule import Importer
+from holoscope.utils import YoutubeUtils
+
+CHUNK = 50  # YouTube API が1回で受け付ける件数
+# 手動の同期では、この秒数以内に取得した結果があれば取り直さない
+REUSE_SECONDS = 5 * 60
+# 1日の消費がこれを超えたら、手動の同期では取得しない。標準の枠 (10,000) の残りは自動の同期に使う
+MANUAL_LIMIT = 5000
+# 取得を止めている時に、代わりに使ってよい結果の古さ
+STALE_SECONDS = 60 * 60
+VIDEO_KEYS = ('title', 'description', 'channelId', 'channelTitle', 'liveBroadcastContent')
+
+
+class LimitReached(Exception):
+    """利用枠を守るために取得を止めていて、代わりに使える結果もない"""
+
+
+class Quota:
+    """YouTube API の1日の消費量を数える。枠は太平洋時間の0時に戻る"""
+
+    def __init__(self, store):
+        self.store = store
+
+    @staticmethod
+    def _today():
+        return datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat()
+
+    @property
+    def used(self):
+        state = self.store.state('quota')
+        return state['units'] if state.get('day') == self._today() else 0
+
+    def spend(self, units):
+        self.store.save_state('quota', {'day': self._today(), 'units': self.used + units})
+
+
+class SharedYoutube(YoutubeUtils):
+    """一度取得した動画とチャンネルは、もう一度取得しない"""
+
+    def __init__(self, youtube_instance, quota):
+        super().__init__(youtube_instance)
+        self.quota = quota
+        self.videos = {}
+        self.channels = {}
+        self.frozen = False
+        self.changed = False
+        self._error = None
+
+    def get_live_events(self, video_ids):
+        return self._cached(self.videos, video_ids, super().get_live_events, self._slim)
+
+    def get_channels(self, channel_ids):
+        def slim(channel):
+            return {'id': channel['id'], 'snippet': {'customUrl': channel['snippet'].get('customUrl')}}
+        return self._cached(self.channels, channel_ids, super().get_channels, slim)
+
+    @staticmethod
+    def _slim(video):
+        """保存する量を減らすため、使う項目だけを残す"""
+        snippet = {k: v for k, v in video['snippet'].items() if k in VIDEO_KEYS}
+        slim = {'id': video['id'], 'snippet': snippet}
+        if 'liveStreamingDetails' in video:
+            slim['liveStreamingDetails'] = video['liveStreamingDetails']
+        return slim
+
+    def _cached(self, cache, ids, fetch, slim):
+        ids = list(dict.fromkeys(ids))
+        missing = [] if self.frozen else [i for i in ids if i not in cache]
+        for start in range(0, len(missing), CHUNK):
+            if self._error:
+                # 枠切れなどの時に、人数分の失敗を繰り返さない
+                raise self._error
+            chunk = missing[start:start + CHUNK]
+            self.quota.spend(1)
+            try:
+                found = {item['id']: slim(item) for item in fetch(chunk)}
+            except Exception as e:
+                self._error = e
+                raise
+            # 削除された動画なども、存在しないことを覚えておく
+            cache.update({i: found.get(i) for i in chunk})
+            self.changed = True
+        return [cache[i] for i in ids if cache.get(i)]
+
+
+class Source:
+    def __init__(self, youtube_instance, health, store, fresh=True):
+        self.store = store
+        self.quota = Quota(store)
+        self.youtube = SharedYoutube(youtube_instance, self.quota)
+        self.health = health
+        self.fetched_at = time.time()
+        # ホロジュールと代替取得の結果。取得に失敗したら None
+        self.lists = {}
+        self.restored = False
+        self._prefetched = False
+        if not fresh:
+            self._restore()
+
+    def _restore(self):
+        frozen = self.quota.used >= MANUAL_LIMIT
+        saved = self.store.state('snapshot')
+        age = time.time() - saved.get('fetched_at', 0)
+        if age < (STALE_SECONDS if frozen else REUSE_SECONDS):
+            self.fetched_at = saved['fetched_at']
+            self.lists = saved['lists']
+            self.youtube.videos, self.youtube.channels = saved['videos'], saved['channels']
+            self.restored = True
+            self.health.reuse('fallback' in self.lists)
+        elif frozen:
+            raise LimitReached
+        self.youtube.frozen = frozen
+
+    def save(self):
+        """次の手動の同期で使えるように保存する。取得した時刻は、最初に取得した時のまま変えない"""
+        if self.youtube.changed and 'holodule' in self.lists:
+            self.store.save_state('snapshot', {
+                'fetched_at': self.fetched_at, 'lists': self.lists,
+                'videos': self.youtube.videos, 'channels': self.youtube.channels})
+
+    def available_names(self, members):
+        """今も YouTube にチャンネルがあるメンバーの名前を返す"""
+        channels = self.youtube.get_channels(list(members.values()))
+        alive = {c['id'] for c in channels if c['snippet'].get('customUrl')}
+        return {name for name, channel_id in members.items() if channel_id in alive}
+
+    def videos(self, video_ids):
+        if not self._prefetched:
+            # 1人ずつ取得すると人数分の消費になるため、全員が追跡中の配信を先にまとめて取得する
+            self._prefetched = True
+            self.youtube.get_live_events([*video_ids, *self.store.tracked_video_ids()])
+        return self.youtube.get_live_events(video_ids)
+
+
+class SharedImporter(Importer):
+    """Lambda 版と同じ選び方のまま、取得だけを Source に任せる"""
+
+    def __init__(self, config, source, known_ids=()):
+        self.source = source
+        super().__init__(config, None, known_ids, health=source.health)
+
+    def _get_live_events(self):
+        self.youtube_utils = self.source.youtube
+        return super()._get_live_events()
+
+    def _get_videos(self, video_ids):
+        return self.source.videos(video_ids)
+
+    def _get_video_ids(self):
+        lists = self.source.lists
+        if 'holodule' not in lists:
+            try:
+                lists['holodule'] = super()._get_video_ids()
+            except requests.RequestException:
+                lists['holodule'] = None
+        if lists['holodule'] is None:
+            raise requests.ConnectionError
+        return lists['holodule']
+
+    def _get_fallback_videos(self, exclude):
+        lists = self.source.lists
+        if 'fallback' not in lists:
+            lists['fallback'] = None
+            # アップロード一覧は、1チャンネルにつき1回の取得が必要
+            self.source.quota.spend(len(self.source.youtube.channels))
+            lists['fallback'] = [v['id'] for v in super()._get_fallback_videos(set())]
+        if lists['fallback'] is None:
+            raise requests.ConnectionError
+        return self.source.videos([i for i in lists['fallback'] if i not in exclude])

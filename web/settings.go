@@ -61,6 +61,9 @@ func (s *Store) SaveFavorites(ctx context.Context, userID int64, channelIDs []st
 			return err
 		}
 	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET quiet = 1 WHERE id = ?", userID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -99,10 +102,14 @@ type settingsPage struct {
 	Settings *Settings
 	Members  []Member
 	Notice   string
+	Sync     *SyncState
 }
 
 var notices = map[string]string{
 	"favorites": "推しを保存しました。",
+	"later":     "推しを保存しました。同期の回数が上限に達したため、次の自動同期で反映します。",
+	"limited":   "同期の回数が上限に達しました。次の自動同期をお待ちください。",
+	"recent":    "さきほど同期したばかりです。30秒ほど空けてお試しください。",
 	"notify":    "通知の種類を保存しました。",
 	"webhook":   "Discordの通知先を登録しました。",
 	"removed":   "Discordの通知先を解除しました。",
@@ -139,8 +146,12 @@ func (s *Server) saveFavorites(c *echo.Context) error {
 			ids = append(ids, m.ChannelID)
 		}
 	}
-	if err := s.store.SaveFavorites(c.Request().Context(), c.Get("user").(*User).ID, ids); err != nil {
+	u := c.Get("user").(*User)
+	if err := s.store.SaveFavorites(c.Request().Context(), u.ID, ids); err != nil {
 		return err
+	}
+	if u.CalendarID != "" && !s.runner.RequestLimited(u.ID) {
+		return c.Redirect(http.StatusSeeOther, "/?done=later")
 	}
 	return c.Redirect(http.StatusSeeOther, "/?done=favorites")
 }

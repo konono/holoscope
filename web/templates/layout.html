@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} | hololine</title>
-<link rel="stylesheet" href="/style.css">
+{{with .Refresh}}<meta http-equiv="refresh" content="{{.}};url=/">
+{{end}}<link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
