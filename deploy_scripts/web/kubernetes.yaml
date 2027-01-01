@@ -1,0 +1,94 @@
+# 使い方:
+#   1. イメージをビルドしてレジストリに置き、下の image を書き換える
+#   2. kubectl create secret generic hololine --from-env-file=hololine.env
+#   3. kubectl apply -f kubernetes.yaml
+# 外部への公開は、環境に合わせて Ingress などで Service の hololine:80 につなぐ
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hololine-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hololine
+spec:
+  # SQLite を使うため、同時に動かすのは1つだけにする
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: hololine
+  template:
+    metadata:
+      labels:
+        app: hololine
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hololine
+          image: registry.example.com/hololine:1
+          envFrom:
+            - secretRef:
+                name: hololine
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: hololine-data
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hololine
+spec:
+  selector:
+    app: hololine
+  ports:
+    - port: 80
+      targetPort: 8080

@@ -60,6 +60,39 @@ mise run web        # http://localhost:8080 で起動
 mise run web-test   # テスト
 ```
 
+#### サーバーで動かす
+
+Web と `web_runner/` を1つのコンテナで動かします。設定と秘密情報は環境変数 (`deploy_scripts/web/hololine.env.example`)、データはボリューム `/data` だけです。
+SQLite を使うため、同時に動かすコンテナは1つだけにしてください。
+
+| 環境 | 使うファイル (`deploy_scripts/web/`) | 起動 |
+|---|---|---|
+| Podman + systemd (RHEL、Fedora など。Podman 5 以降) | `podman/` | `podman/deploy.sh` |
+| Docker Compose | `compose.yaml` | `docker compose up -d --build` |
+| Kubernetes | `kubernetes.yaml` | イメージをレジストリに置き、`kubectl apply -f kubernetes.yaml` |
+
+Podman の場合は、root ではないユーザーで次のように実行します。
+
+```
+git clone https://github.com/konono/hololine && cd hololine
+deploy_scripts/web/podman/deploy.sh   # 初回は ~/.config/hololine/hololine.env を作って終わる
+vi ~/.config/hololine/hololine.env    # 値を書く
+deploy_scripts/web/podman/deploy.sh   # ビルドして起動。更新する時も git pull の後にこれを実行する
+loginctl enable-linger                # ログアウトした後も動かし続ける
+```
+
+`deploy.sh --rollback` で1つ前のイメージに戻せます。DB の形が変わる更新の後は、古い版が起動しないため、バックアップも戻す必要があります。
+
+インターネットへの公開には HTTPS が必要です。Cloudflare Tunnel を使う場合は、次のようにします。
+
+1. Cloudflare の画面でトンネルを作り、転送先を `http://hololine:8080` にする
+2. トークンを渡す。Podman では `~/.config/hololine/tunnel.env` に `TUNNEL_TOKEN=...` と書き、`deploy.sh` を実行する。Compose では `deploy_scripts/web/.env` に書き、`docker compose --profile tunnel up -d --build` を実行する
+3. Google Cloud の OAuth クライアントに、`<BASE_URL>/auth/callback` を登録する
+
+公開をやめる時は、Podman では `tunnel.env` を消して `deploy.sh` を実行します。Compose では `docker compose --profile tunnel stop tunnel` を実行します。
+
+`mise run web-image` で、手元でイメージをビルドして動作を確かめられます。
+
 #### バックアップと異常通知
 
 DB は1日1回、`BACKUP_DIR` (初期値は DB と同じ場所の `backups/`) に写しを作り、7日で消します。

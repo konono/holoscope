@@ -1,0 +1,11 @@
+# 秘密情報 (config.toml、web/.env、web/data) を入れないよう、使うものだけを許可する
+*
+!pyproject.toml
+!uv.lock
+!holoscope
+!web_runner
+!web
+web/.env
+web/data
+**/*_test.go
+**/__pycache__
