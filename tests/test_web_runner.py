@@ -116,13 +116,21 @@ class World:
         sub = f'sub{user_id}'
         self.db.execute(
             'INSERT INTO users (id, google_sub, email, refresh_token, calendar_id, created_at,'
-            ' discord_webhook, quiet) VALUES (?, ?, ?, ?, ?, 0, ?, ?)',
+            ' quiet) VALUES (?, ?, ?, ?, ?, 0, ?)',
             (user_id, sub, 'x@example.com', seal(sub, f'refresh_token:{sub}'), f'cal{user_id}',
-             seal(f'https://discord.example/{user_id}', f'discord_webhook:{sub}') if webhook else None,
              quiet))
+        if webhook:
+            self.add_webhook(user_id, user_id)
         self.choose(user_id, *channels)
         self.calendars[sub] = FakeCalendar()
         return self.calendars[sub]
+
+    def add_webhook(self, user_id, name, *kinds):
+        """kinds を渡せば、その種類だけを送る"""
+        on = [int(not kinds or kind in kinds) for kind in ('added', 'changed', 'started', 'soon')]
+        url = seal(f'https://discord.example/{name}', f'discord_webhook:sub{user_id}')
+        self.db.execute('INSERT INTO webhooks (user_id, name, url, added, changed, started, soon)'
+                        ' VALUES (?, ?, ?, ?, ?, ?, ?)', (user_id, str(name), url, *on))
 
     def choose(self, user_id, *channels):
         self.db.execute('DELETE FROM favorites WHERE user_id = ?', (user_id,))
@@ -237,11 +245,28 @@ def test_errors_are_logged_without_their_message(world, caplog):
 
 def test_notification_types_can_be_turned_off(world):
     world.add_user(1, OKAYU)
-    world.db.execute('UPDATE users SET notify_added = 0')
+    world.db.execute('UPDATE webhooks SET added = 0')
     world.videos = [video(vid(1), OKAYU)]
     assert world.run(1) == []
     world.videos = [video(vid(1), OKAYU, arrow.utcnow().shift(hours=7).floor('second'))]
     assert world.run(1) == ['【通知】配信開始時刻が変更されました']
+
+
+def test_each_destination_gets_its_own_types(world):
+    world.add_user(1, OKAYU, quiet=1)
+    world.add_webhook(1, 'friends', 'changed', 'soon')
+    world.add_webhook(1, 'off', 'added')
+    world.db.execute("UPDATE webhooks SET added = 0 WHERE name = 'off'")
+    world.videos = [video(vid(1), OKAYU), video(vid(2), OKAYU)]
+    world.run(1)
+    assert world.sent == [('1', '【通知】推しの配信を2件、カレンダーに追加しました')]
+    # どの送り先にも1回ずつ届き、予定は1回しか書き換えない
+    world.videos[0] = video(vid(1), OKAYU, arrow.utcnow().shift(minutes=10).floor('second'))
+    world.run(1)
+    assert sorted({to for to, _ in world.sent}) == ['1', 'friends']
+    assert len(world.sent) == 4 and len(world.calendars['sub1'].items) == 2
+    world.run(1)
+    assert world.sent == []
 
 
 def test_new_favorites_are_announced_once_as_a_summary(world):

@@ -3,18 +3,40 @@
 <h1>Discord通知</h1>
 <p class="mt-2 mb-6 text-muted-foreground">推しの配信が始まった時などに、Discordへメッセージが届きます。Discordは、スマホでもパソコンでも使える、無料の会話アプリです。</p>
 {{template "messages" .}}
-{{if .Settings.HasWebhook}}
-<section class="card mb-6">
-  <div class="card-header"><h2>送り先</h2><span class="badge badge-success">登録済み</span></div>
+{{if .Settings.Destinations}}
+<h2 class="mb-3 text-lg">送り先</h2>
+{{range .Settings.Destinations}}
+<section class="card mb-4">
+  <div class="card-header"><h3 class="text-lg font-semibold wrap-anywhere">{{.Name}}</h3>{{if .Failed}}<span class="badge badge-destructive">使えません</span>{{else if .Off}}<span class="badge">オフ</span>{{else}}<span class="badge badge-success">オン</span>{{end}}</div>
   <div class="card-content">
-    <div class="flex flex-wrap gap-3">
-      <form method="post" action="/notifications/test"><button class="btn btn-outline">テスト通知を送る</button></form>
-      <form method="post" action="/notifications/webhook/remove"><button class="btn btn-destructive">解除する</button></form>
+    {{if .Failed}}
+    <p class="mb-4 text-destructive">Discordで削除されたため、通知を止めています。解除してから、新しいURLを登録してください。</p>
+    {{else}}
+    <form id="save-{{.ID}}" method="post" action="/notifications/{{.ID}}">
+      <fieldset>
+        <legend class="label mb-0">ここに送る通知</legend>
+        <div class="grid sm:grid-cols-2 sm:gap-x-4">
+          <label class="checkbox"><input type="checkbox" name="soon" value="1"{{if .Notify.Soon}} checked{{end}}> もうすぐ始まる時</label>
+          <label class="checkbox"><input type="checkbox" name="started" value="1"{{if .Notify.Started}} checked{{end}}> 配信が始まった時</label>
+          <label class="checkbox"><input type="checkbox" name="added" value="1"{{if .Notify.Added}} checked{{end}}> 新しい配信が増えた時</label>
+          <label class="checkbox"><input type="checkbox" name="changed" value="1"{{if .Notify.Changed}} checked{{end}}> 開始時刻が変わった時</label>
+        </div>
+      </fieldset>
+      <label class="label mt-3" for="name-{{.ID}}">名前</label>
+      <input class="input" id="name-{{.ID}}" name="name" value="{{.Name}}" maxlength="30" required autocomplete="off">
+    </form>
+    {{end}}
+    <div class="mt-5 flex flex-wrap gap-3">
+      {{if not .Failed}}<button class="btn btn-primary" form="save-{{.ID}}">保存する</button>
+      <form method="post" action="/notifications/{{.ID}}/test"><button class="btn btn-outline">テスト通知</button></form>{{end}}
+      <form class="sm:ml-auto" method="post" action="/notifications/{{.ID}}/remove"><button class="btn btn-destructive">解除する</button></form>
     </div>
-    <p class="hint mt-4">メッセージは届くのにスマホが鳴らない時は、Discordの通知設定で、そのサーバーを「すべてのメッセージ」にします。</p>
-    <details class="more mt-5 border-t pt-4"><summary>別の送り先に変える</summary><div class="mt-4">{{template "discord-steps"}}</div></details>
   </div>
 </section>
+{{end}}
+<p class="hint mb-6">チェックをすべて外して保存すると、登録を残したまま止められます。メッセージは届くのにスマホが鳴らない時は、Discordの通知設定で、そのサーバーを「すべてのメッセージ」にします。</p>
+{{if .Settings.Full}}<p class="hint">送り先は5つまで登録できます。</p>
+{{else}}<details class="card card-content more"{{if .Message}} open{{end}}><summary>送り先を追加する</summary><div class="mt-5">{{template "discord-steps"}}</div></details>{{end}}
 {{else}}
 <section class="card mb-6">
   <div class="card-header"><h2>こんなメッセージが届きます</h2></div>
@@ -33,18 +55,5 @@
   <div class="card-content more">{{template "discord-steps"}}</div>
 </section>
 {{end}}
-<form class="card" method="post" action="/notifications">
-  <fieldset>
-    <legend class="float-left w-full border-b px-6 py-4 text-lg leading-snug font-semibold">通知の種類</legend>
-    <div class="clear-both px-6 py-3">
-      {{if not .Settings.HasWebhook}}<p class="hint py-2">送り先を登録すると、選んだ種類の通知が届きます。</p>{{end}}
-      <label class="checkbox py-2.5"><input type="checkbox" name="added" value="1"{{if .Settings.Notify.Added}} checked{{end}}> 新しい配信が追加された時</label>
-      <label class="checkbox py-2.5"><input type="checkbox" name="changed" value="1"{{if .Settings.Notify.Changed}} checked{{end}}> 開始時刻が変わった時</label>
-      <label class="checkbox py-2.5"><input type="checkbox" name="soon" value="1"{{if .Settings.Notify.Soon}} checked{{end}}> もうすぐ始まる時（開始の15分前から直前まで）</label>
-      <label class="checkbox py-2.5"><input type="checkbox" name="started" value="1"{{if .Settings.Notify.Started}} checked{{end}}> 配信が始まった時</label>
-    </div>
-  </fieldset>
-  <div class="border-t px-6 py-4"><button class="btn btn-primary">保存する</button></div>
-</form>
 </div>
 {{template "footer" .}}

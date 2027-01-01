@@ -19,10 +19,12 @@
     <p class="hint">変更を保存するか聞かれたら、保存します。</p>
   </li>
   <li><b>ここに貼り付ける</b>
-    <form method="post" action="/notifications/webhook">
-      <label class="label sr-only" for="webhook">コピーしたURL</label>
+    <form method="post" action="/notifications">
+      <label class="label" for="webhook">コピーしたURL</label>
       <input class="input" type="url" id="webhook" name="webhook" required autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" aria-describedby="webhook-help">
       <p class="hint mt-2 mb-4" id="webhook-help">このURLを知っている人は、誰でもそのチャンネルに投稿できます。ほかの人には見せないでください。</p>
+      <label class="label" for="name">名前（なくてもかまいません）</label>
+      <input class="input mb-4" id="name" name="name" maxlength="30" autocomplete="off" placeholder="例: 自分用、友だちのサーバー">
       <button class="btn btn-primary">登録する</button>
     </form>
   </li>

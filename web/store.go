@@ -99,6 +99,42 @@ var migrations = []string{
 	`ALTER TABLE streams ADD COLUMN ended INTEGER NOT NULL DEFAULT 0;`,
 	// start_at は予定の時刻、started_at は実際に始まった時刻。始まっていなければ0
 	`ALTER TABLE streams ADD COLUMN started_at INTEGER NOT NULL DEFAULT 0;`,
+	// 送り先を複数にする。それまでの送り先と、送信済みの記録を引き継ぐ。
+	// url は暗号化したもの、failed は Discord で削除されていた印
+	`CREATE TABLE webhooks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		url BLOB NOT NULL,
+		added INTEGER NOT NULL DEFAULT 1,
+		changed INTEGER NOT NULL DEFAULT 1,
+		started INTEGER NOT NULL DEFAULT 1,
+		soon INTEGER NOT NULL DEFAULT 1,
+		failed INTEGER NOT NULL DEFAULT 0
+	) STRICT;
+	CREATE INDEX webhooks_user_id ON webhooks(user_id);
+	INSERT INTO webhooks (user_id, name, url, added, changed, started, soon, failed)
+		SELECT id, '送り先 1', discord_webhook, notify_added, notify_changed, notify_started, notify_soon, webhook_failed
+		FROM users WHERE discord_webhook IS NOT NULL;
+	ALTER TABLE soon_sent RENAME TO old_soon_sent;
+	CREATE TABLE soon_sent (
+		webhook_id INTEGER NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+		video_id TEXT NOT NULL,
+		start_at INTEGER NOT NULL,
+		retry_at INTEGER NOT NULL DEFAULT 0,
+		text TEXT NOT NULL DEFAULT '',
+		sent_by TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (webhook_id, video_id, start_at)
+	) STRICT, WITHOUT ROWID;
+	INSERT INTO soon_sent SELECT webhooks.id, video_id, start_at, retry_at, text, sent_by
+		FROM old_soon_sent JOIN webhooks USING (user_id);
+	DROP TABLE old_soon_sent;
+	ALTER TABLE users DROP COLUMN discord_webhook;
+	ALTER TABLE users DROP COLUMN webhook_failed;
+	ALTER TABLE users DROP COLUMN notify_added;
+	ALTER TABLE users DROP COLUMN notify_changed;
+	ALTER TABLE users DROP COLUMN notify_started;
+	ALTER TABLE users DROP COLUMN notify_soon;`,
 }
 
 type User struct {

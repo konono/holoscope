@@ -85,9 +85,10 @@
   </section>
   {{end}}
   <section class="card card-content">
-    <div class="mb-3 flex items-center justify-between gap-3"><h2>Discord通知</h2>{{if .Settings.WebhookFailed}}<span class="badge badge-destructive">停止中</span>{{else if .Settings.HasWebhook}}<span class="badge badge-success">利用中</span>{{else}}<span class="badge">未設定</span>{{end}}</div>
-    {{if .Settings.WebhookFailed}}<p class="mb-3 text-destructive" role="alert">Discordの送り先が使えなくなったため、通知を止めています。送り先をもう一度登録してください。</p>
-    {{else if not .Settings.HasWebhook}}<p class="mb-3 text-muted-foreground">使わなくても、カレンダーには予定が入ります。</p>{{end}}
+    <div class="mb-3 flex items-center justify-between gap-3"><h2>Discord通知</h2>{{with .Settings.Sending}}<span class="badge badge-success">利用中</span>{{else}}<span class="badge">{{if $.Settings.Destinations}}オフ{{else}}未設定{{end}}</span>{{end}}</div>
+    {{range .Settings.Destinations}}{{if .Failed}}<p class="mb-3 wrap-anywhere text-destructive" role="alert">「{{.Name}}」がDiscordで削除されたため、通知を止めています。</p>{{end}}
+    {{else}}<p class="mb-3 text-muted-foreground">使わなくても、カレンダーには予定が入ります。</p>{{end}}
+    {{if .Settings.Sending}}<ul class="mb-3 space-y-1 wrap-anywhere">{{range .Settings.Destinations}}{{if not (or .Failed .Off)}}<li>{{.Name}}</li>{{end}}{{end}}</ul>{{end}}
     <a class="link text-sm" href="/notifications">通知を設定</a>
   </section>
 </div>

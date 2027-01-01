@@ -81,11 +81,57 @@ func TestFavorites(t *testing.T) {
 
 func TestNotificationTypes(t *testing.T) {
 	_, b, _ := memberApp(t)
+	b.do("POST", "/notifications", url.Values{"webhook": {testWebhook}})
+	b.do("POST", "/notifications", url.Values{"webhook": {testWebhook + "2"}, "name": {" 友だちの \n<b>サーバー "}})
 	_, body := b.do("GET", "/notifications", nil)
-	check(t, strings.Count(body, " checked") == 4, "all types should be on by default")
-	b.do("POST", "/notifications", url.Values{"soon": {"1"}})
+	check(t, strings.Count(body, " checked") == 8, "all types should be on by default")
+	check(t, strings.Contains(body, ">送り先 1</h3>") && strings.Contains(body, ">友だちの &lt;b&gt;サーバー</h3>"), body)
+
+	b.do("POST", "/notifications/2", url.Values{"soon": {"1"}, "name": {"配信部屋"}})
 	_, body = b.do("GET", "/notifications", nil)
-	check(t, strings.Count(body, " checked") == 1 && strings.Contains(body, `name="soon" value="1" checked`), body)
+	check(t, strings.Count(body, " checked") == 5 && strings.Contains(body, ">配信部屋</h3>"), "only the chosen destination should change")
+	_, home := b.do("GET", "/", nil)
+	check(t, strings.Contains(home, "<li>送り先 1</li><li>配信部屋</li>"), home)
+	b.do("POST", "/notifications/1", nil)
+	_, home = b.do("GET", "/", nil)
+	check(t, !strings.Contains(home, "<li>送り先 1</li>") && strings.Contains(home, "利用中"), "a destination can be paused")
+}
+
+func TestDestinationsBelongToOneUser(t *testing.T) {
+	a, b, d := memberApp(t)
+	b.do("POST", "/notifications", url.Values{"webhook": {testWebhook}, "name": {"自分用"}})
+	a.google.sub, a.google.email = "sub-2", "other@example.com"
+	other := a.browser()
+	other.login()
+	_, body := other.do("GET", "/notifications", nil)
+	check(t, !strings.Contains(body, "</h3>") && !strings.Contains(body, `/notifications/1`), "another user's destinations must not be visible")
+	for path, want := range map[string]int{"/notifications/1": 404, "/notifications/1/test": 404, "/notifications/1/remove": 303, "/notifications/x": 404} {
+		resp, _ := other.do("POST", path, url.Values{"name": {"乗っ取り"}})
+		check(t, resp.StatusCode == want, path)
+	}
+	check(t, len(d.sent) == 0, "nothing should be sent")
+	_, body = b.do("GET", "/notifications", nil)
+	check(t, strings.Contains(body, ">自分用</h3>") && strings.Count(body, " checked") == 4, "another user must not change it")
+}
+
+func TestDestinationLimits(t *testing.T) {
+	a, b, _ := memberApp(t)
+	add := func(n int) int {
+		resp, _ := b.do("POST", "/notifications", url.Values{"webhook": {fmt.Sprint(testWebhook, n)}})
+		return resp.StatusCode
+	}
+	check(t, add(1) == 303 && add(1) == 409 && a.count("webhooks") == 1, "the same URL should not be sent to twice")
+	for n := 2; n <= maxDestinations; n++ {
+		check(t, add(n) == 303, "should be added")
+	}
+	_, body := b.do("GET", "/notifications", nil)
+	check(t, add(99) == 409 && a.count("webhooks") == maxDestinations && !strings.Contains(body, "送り先を追加する"), "no more than the limit")
+	b.do("POST", "/notifications/2/remove", nil)
+	check(t, add(99) == 303, "there is room again")
+	_, body = b.do("GET", "/notifications", nil)
+	check(t, strings.Count(body, ">送り先 2</h3>") == 1, "a name should not be used twice")
+	b.do("POST", "/account/delete", nil)
+	check(t, a.count("webhooks") == 0, "destinations should be deleted with the account")
 }
 
 func TestHomeShowsFavorites(t *testing.T) {
@@ -104,23 +150,23 @@ func TestWebhook(t *testing.T) {
 	defer slog.SetDefault(original)
 
 	a, b, d := memberApp(t)
-	resp, _ := b.do("POST", "/notifications/test", nil)
-	check(t, resp.StatusCode == 400 && len(d.sent) == 0, "nothing to test yet")
-	resp, _ = b.do("POST", "/notifications/webhook", url.Values{"webhook": {"https://evil.example/api/webhooks/1/x"}})
+	resp, _ := b.do("POST", "/notifications/1/test", nil)
+	check(t, resp.StatusCode == 404 && len(d.sent) == 0, "nothing to test yet")
+	resp, _ = b.do("POST", "/notifications", url.Values{"webhook": {"https://evil.example/api/webhooks/1/x"}})
 	check(t, resp.StatusCode == 400, "other hosts must be refused")
 
-	b.do("POST", "/notifications/webhook", url.Values{"webhook": {testWebhook}})
+	b.do("POST", "/notifications", url.Values{"webhook": {testWebhook}})
 	_, body := b.do("GET", "/notifications?done=webhook", nil)
-	check(t, strings.Contains(body, "登録済み") && !strings.Contains(body, "webhook-secret"), "the URL must not be shown again")
+	check(t, strings.Contains(body, ">送り先 1</h3>") && !strings.Contains(body, "webhook-secret"), "the URL must not be shown again")
 	files, _ := filepath.Glob(a.path + "*")
 	for _, file := range files {
 		content, _ := os.ReadFile(file)
 		check(t, !bytes.Contains(content, []byte("webhook-secret")), file+" contains a plain webhook")
 	}
 
-	resp, _ = b.do("POST", "/notifications/test", nil)
+	resp, _ = b.do("POST", "/notifications/1/test", nil)
 	check(t, resp.StatusCode == 303 && len(d.sent) == 1 && strings.HasPrefix(d.sent[0], testWebhook+" "), "a test message should be sent")
-	resp, _ = b.do("POST", "/notifications/test", nil)
+	resp, _ = b.do("POST", "/notifications/1/test", nil)
 	check(t, resp.StatusCode == 429 && len(d.sent) == 1, "repeated tests should be limited")
 
 	for _, test := range []struct {
@@ -130,20 +176,20 @@ func TestWebhook(t *testing.T) {
 	}{{404, nil, "作り直し"}, {500, nil, "送れませんでした"}, {302, nil, "送れませんでした"}, {0, errors.New("offline"), "送れませんでした"}} {
 		a.server.lastTest = map[int64]time.Time{}
 		d.status, d.err, d.sent = test.status, test.err, nil
-		resp, body = b.do("POST", "/notifications/test", nil)
+		resp, body = b.do("POST", "/notifications/1/test", nil)
 		check(t, resp.StatusCode == 502 && strings.Contains(body, test.text) && len(d.sent) <= 1, body)
 	}
 	check(t, strings.Contains(logs.String(), "offline") && !strings.Contains(logs.String(), "webhook-secret"), "logs must not contain the webhook")
 
-	b.do("POST", "/notifications/webhook/remove", nil)
+	b.do("POST", "/notifications/1/remove", nil)
 	_, body = b.do("GET", "/notifications", nil)
-	check(t, !strings.Contains(body, "登録済み"), "the webhook should be removed")
+	check(t, !strings.Contains(body, "送り先 1"), "the webhook should be removed")
 }
 
 func TestSettingsNeedLogin(t *testing.T) {
 	a := newApp(t)
 	for _, p := range [][2]string{{"GET", "/oshi"}, {"POST", "/oshi"}, {"GET", "/notifications"}, {"POST", "/notifications"},
-		{"POST", "/notifications/webhook"}, {"POST", "/notifications/webhook/remove"}, {"POST", "/notifications/test"}} {
+		{"POST", "/notifications/1"}, {"POST", "/notifications/1/remove"}, {"POST", "/notifications/1/test"}} {
 		resp, _ := a.browser().do(p[0], p[1], nil)
 		check(t, resp.StatusCode == 303 && resp.Header.Get("Location") == "/", p[1]+" needs a login")
 	}
@@ -240,7 +286,43 @@ func TestUpgradeDatabase(t *testing.T) {
 	defer s.Close()
 	token, err := s.RefreshToken(t.Context(), u)
 	v, err2 := s.Settings(t.Context(), u.ID)
-	check(t, err == nil && token == "refresh" && err2 == nil && v.Notify == Notify{true, true, true, true}, "data should survive")
+	check(t, err == nil && token == "refresh" && err2 == nil && len(v.Destinations) == 0, "data should survive")
+}
+
+// 送り先が1つだった版の設定と、送信済みの記録を引き継ぐ
+func TestUpgradeToSeveralDestinations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	box, _ := NewBox(make([]byte, 32))
+	all := migrations
+	at := slices.IndexFunc(all, func(sql string) bool { return strings.Contains(sql, "CREATE TABLE webhooks") })
+	migrations = all[:at]
+	old, err := OpenStore(path, box)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		"INSERT INTO users (id, google_sub, email, refresh_token, created_at, discord_webhook, notify_added, webhook_failed) VALUES (7, 'sub', 'a@example.com', x'00', 0, ?, 0, 1)",
+		"INSERT INTO users (id, google_sub, email, refresh_token, created_at) VALUES (8, 'sub8', 'b@example.com', x'00', length(?))",
+		"INSERT INTO soon_sent (user_id, video_id, start_at, retry_at, text) VALUES (7, 'v', 5, length(?), 'text'), (8, 'v', 5, 0, '')"} {
+		if _, err := old.db.Exec(sql, box.Seal([]byte(testWebhook), webhookContext("sub"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	s, err := OpenStore(path, box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, _ := s.Destinations(t.Context(), 7)
+	want := []Destination{{ID: 1, Name: "送り先 1", Notify: Notify{Changed: true, Started: true, Soon: true}, Failed: true}}
+	check(t, slices.Equal(got, want), "the destination and its types should survive")
+	webhook, err := s.Webhook(t.Context(), &User{ID: 7, GoogleSub: "sub"}, 1)
+	check(t, err == nil && webhook == testWebhook, "the URL should survive")
+	var rows int
+	s.db.QueryRow("SELECT count(*) FROM soon_sent WHERE webhook_id = 1 AND video_id = 'v' AND start_at = 5 AND text = 'text'").Scan(&rows)
+	check(t, rows == 1, "sent notices should not be sent again")
 }
 
 func TestOshi(t *testing.T) {

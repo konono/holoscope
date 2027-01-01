@@ -21,7 +21,7 @@ from googleapiclient.errors import HttpError
 from holoscope.health import find_problem
 from holoscope.members import load_members
 
-from .notify import combine, send
+from .notify import SEPARATOR, combine, send
 from .pace import Limiter
 from .source import Source
 from .store import LockLost, Stopped, Store, allowed_by
@@ -69,14 +69,14 @@ class Runner:
         """送れなかった「もうすぐ開始」の通知を送り直す"""
         unsent = self.store.claim_unsent()
         with self.locks_kept(), ThreadPoolExecutor(self.threads) as notifications:
-            for user_id, messages in unsent.items():
-                notifications.submit(self.resend_to, user_id, messages)
-        log.info(f'resent notices to {len(unsent)} users')
+            for webhook_id, messages in unsent.items():
+                notifications.submit(self.resend_to, webhook_id, messages)
+        log.info(f'resent notices to {len(unsent)} destinations')
 
-    def resend_to(self, user_id, messages):
-        user = self.store.user(user_id)
-        if user and user.webhook_url:
-            self.notify(user, messages)
+    def resend_to(self, webhook_id, messages):
+        webhook = self.store.webhook(webhook_id)
+        if webhook:
+            self.notify(webhook, messages)
 
     @contextmanager
     def locks_kept(self):
@@ -124,8 +124,9 @@ class Runner:
                                        self.env['GOOGLE_CLIENT_SECRET'], self.google,
                                        lambda: self.store.check_lock(user_id)),
                 self.env['YOUTUBE_API_KEY'], self.now, reread=not self.fresh)
-            if messages:
-                self.notifications.submit(self.notify, user, messages)
+            for webhook, texts in messages:
+                if texts:
+                    self.notifications.submit(self.notify, webhook, texts)
             return status
         except LockLost:
             # 結果は、後から始めたプロセスが保存する
@@ -146,19 +147,28 @@ class Runner:
                 self.store.save_result(user, status)
         return status
 
-    def notify(self, user, messages):
+    def notify(self, webhook, messages):
         try:
             result = None
-            for content, keys in combine(messages):
-                if result not in ('gone', 'stopped'):
-                    result = send(user.webhook_url, content, self.discord,
-                                  lambda: self.store.active(user.id))
-                self.store.finish_soon(user.id, keys, sent=result == 'sent')
+            for group in combine(messages):
+                chosen = []
+
+                def content():
+                    # 送る直前に解除されたり、種類を外されたりした通知は送らない
+                    now = self.store.webhook(webhook.id)
+                    chosen[:] = [m for m in group if now and m[0] in now.kinds]
+                    return SEPARATOR.join(text for _, text, _ in chosen)
+                if result != 'gone':
+                    result = send(webhook.url, content, self.discord)
+                for message in group:
+                    if message[2]:
+                        self.store.finish_soon(webhook.id, message[2],
+                                               sent=result == 'sent' and message in chosen)
             if result == 'gone':
-                log.warning(f'user {user.id}: the Discord webhook no longer exists')
-                self.store.webhook_gone(user)
+                log.warning(f'destination {webhook.id}: the Discord webhook no longer exists')
+                self.store.webhook_gone(webhook)
         except Exception as e:
-            log.error(f'user {user.id}: {describe(e)}')
+            log.error(f'destination {webhook.id}: {describe(e)}')
 
     def report_health(self):
         if 'holodule' not in self.source.lists or self.source.restored:

@@ -167,10 +167,9 @@ class WebExporter(Exporter):
             self._collect(KINDS[heading], heading, live_event)
 
     def _collect(self, kind, heading, live_event):
-        if self.user.notify[kind]:
-            self.messages[kind, live_event.id] = (
-                int(live_event.scheduled_start_time.timestamp()),
-                f'【通知】{heading}\n{create_message(live_event)}')
+        self.messages[kind, live_event.id] = (
+            int(live_event.scheduled_start_time.timestamp()),
+            f'【通知】{heading}\n{create_message(live_event)}')
 
     def delete_unselected(self):
         """推しから外したメンバーの、これから始まる予定を削除する"""
@@ -183,7 +182,7 @@ class WebExporter(Exporter):
 
 
 def sync_user(user, members, source, store, connect, api_key, now, reread=False):
-    """members は「名前 → チャンネル ID」。結果の状態と、送る通知を返す"""
+    """members は「名前 → チャンネル ID」。結果の状態と、送り先ごとの通知を返す"""
     selected = [name for name, channel_id in members.items() if channel_id in user.channel_ids]
     # 活動を終えてチャンネルがなくなったメンバーがいても、他の推しの同期は続ける
     available = source.available_names(members) if selected else set()
@@ -219,20 +218,21 @@ def sync_user(user, members, source, store, connect, api_key, now, reread=False)
     store.save_result(user, status, streams + kept_streams(user, streams, source, store, now),
                       None if calendar.failures else calendar.items, reread=not calendar.reused)
     store.clear_quiet(user)
-    return status, list(texts(user, store, messages)) if user.webhook_url else []
+    return status, [(webhook, list(texts(user, webhook, store, messages))) for webhook in user.webhooks]
 
 
-def texts(user, store, messages):
-    """本文と、送信の結果を記録する「もうすぐ開始」の (配信の ID, 開始時刻) を返す"""
+def texts(user, webhook, store, messages):
+    """種類と本文と、送信の結果を記録する「もうすぐ開始」の (配信の ID, 開始時刻) を返す"""
+    messages = {key: value for key, value in messages.items() if key[0] in webhook.kinds}
     added = [video_id for kind, video_id in messages if kind == 'added']
     if user.quiet and added:
-        yield f'【通知】推しの配信を{len(added)}件、カレンダーに追加しました', None
+        yield 'added', f'【通知】推しの配信を{len(added)}件、カレンダーに追加しました', None
     for (kind, video_id), (start_at, text) in messages.items():
         if kind == 'added' and user.quiet:
             continue
-        if kind == 'soon' and not store.claim_soon(user.id, video_id, start_at, text):
+        if kind == 'soon' and not store.claim_soon(webhook.id, video_id, start_at, text):
             continue
-        yield text, (video_id, start_at) if kind == 'soon' else None
+        yield kind, text, (video_id, start_at) if kind == 'soon' else None
 
 
 def kept_streams(user, streams, source, store, now):

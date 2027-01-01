@@ -282,17 +282,21 @@ func TestManualSyncRunsDuringScheduledSync(t *testing.T) {
 
 func TestDeletedWebhookIsShown(t *testing.T) {
 	a, b, _ := memberApp(t)
-	a.store.db.Exec("UPDATE users SET webhook_failed = 1")
-	_, body := b.do("GET", "/", nil)
-	check(t, strings.Contains(body, "通知を止めています"), body)
 	u := &User{ID: 1, GoogleSub: "x"}
-	a.store.SaveWebhook(t.Context(), u, "https://discord.com/api/webhooks/1/x")
+	a.store.AddDestination(t.Context(), u, "友だち", "https://discord.com/api/webhooks/1/x")
+	a.store.db.Exec("UPDATE webhooks SET failed = 1")
+	_, body := b.do("GET", "/", nil)
+	check(t, strings.Contains(body, "「友だち」がDiscordで削除されたため、通知を止めています") && !strings.Contains(body, "利用中"), body)
+	_, body = b.do("GET", "/notifications", nil)
+	check(t, strings.Contains(body, "使えません") && !strings.Contains(body, "/notifications/1/test"), "a deleted destination can only be removed")
+	a.store.RemoveDestination(t.Context(), 1, 1)
 	_, body = b.do("GET", "/", nil)
-	check(t, !strings.Contains(body, "通知を止めています"), "saving a new webhook should clear the warning")
+	check(t, !strings.Contains(body, "通知を止めています"), "removing it should clear the warning")
 }
 
 func TestUnsentNoticesAreResentUntilTheStreamStarts(t *testing.T) {
 	a, _, _ := memberApp(t)
+	a.store.AddDestination(t.Context(), &User{ID: 1}, "", testWebhook)
 	r, calls := a.server.runner, 0
 	r.resend = func(context.Context) error { calls++; return nil }
 	now := time.Now().Unix()
@@ -306,7 +310,7 @@ func TestUnsentNoticesAreResentUntilTheStreamStarts(t *testing.T) {
 	} {
 		calls = 0
 		a.store.db.Exec("DELETE FROM soon_sent")
-		a.store.db.Exec("INSERT INTO soon_sent (user_id, video_id, start_at, retry_at) VALUES (1, 'v', ?, ?)", c.startAt, c.retryAt)
+		a.store.db.Exec("INSERT INTO soon_sent (webhook_id, video_id, start_at, retry_at) VALUES (1, 'v', ?, ?)", c.startAt, c.retryAt)
 		r.resendNotices(t.Context())
 		check(t, calls == c.want, c.name)
 	}
