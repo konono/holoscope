@@ -26,6 +26,10 @@ type Config struct {
 	// AllowedEmails が空の場合は誰も登録できない。AllowAll なら誰でも登録できる
 	AllowedEmails map[string]bool
 	AllowAll      bool
+	BackupDir     string
+	// AlertWebhook と ContactURL は任意
+	AlertWebhook string
+	ContactURL   string
 }
 
 func LoadConfig() (*Config, error) {
@@ -68,6 +72,16 @@ func LoadConfig() (*Config, error) {
 	// web_runner は別のフォルダで動くため、絶対パスで渡す
 	if c.DatabasePath, err = filepath.Abs(c.DatabasePath); err != nil {
 		errs = append(errs, err)
+	}
+	c.BackupDir = optional("BACKUP_DIR", filepath.Join(filepath.Dir(c.DatabasePath), "backups"))
+	if raw := os.Getenv("ALERT_WEBHOOK_URL"); raw != "" {
+		if c.AlertWebhook, err = ParseWebhookURL(raw); err != nil {
+			errs = append(errs, errors.New("ALERT_WEBHOOK_URL is not a Discord webhook URL"))
+		}
+	}
+	c.ContactURL = os.Getenv("CONTACT_URL")
+	if c.ContactURL != "" && !strings.HasPrefix(c.ContactURL, "https://") && !strings.HasPrefix(c.ContactURL, "mailto:") {
+		errs = append(errs, errors.New("CONTACT_URL must start with https:// or mailto:"))
 	}
 	if len(c.RunnerCommand) == 0 {
 		errs = append(errs, errors.New("RUNNER_COMMAND is empty"))

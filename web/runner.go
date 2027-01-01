@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -33,6 +34,7 @@ const (
 type Runner struct {
 	store  *Store
 	config *Config
+	alerts *Alerter
 	// exec は指定した利用者を同期する。fresh なら必ず最新の情報を取得する。テストで差し替える
 	exec func(ctx context.Context, ids []int64, fresh bool) error
 	// resend は、送れなかった通知を送り直す。テストで差し替える
@@ -48,7 +50,7 @@ type Runner struct {
 }
 
 func NewRunner(config *Config, store *Store) *Runner {
-	r := &Runner{store: store, config: config, pending: map[int64]bool{}, running: map[int64]bool{},
+	r := &Runner{store: store, config: config, alerts: NewAlerter(config.AlertWebhook), pending: map[int64]bool{}, running: map[int64]bool{},
 		recent: map[int64][]time.Time{},
 		wake:   make(chan struct{}, 1)}
 	r.exec = r.command
@@ -158,23 +160,46 @@ func (r *Runner) runScheduled(ctx context.Context) {
 	ids, err := r.store.SyncTargets(ctx, r.config.Allowed)
 	if err != nil {
 		slog.Error("could not list users to sync", "error", err)
+	} else {
+		start := time.Now()
+		if err = r.run(ctx, ids, true); err == nil {
+			err = r.checkErrors(ctx, len(ids), start)
+		}
+	}
+	if ctx.Err() != nil {
 		return
 	}
-	r.run(ctx, ids, true)
+	problem := ""
+	if err != nil {
+		problem = "自動の同期に続けて失敗しています。サーバーのログを確認してください。"
+	}
+	r.alerts.Report(ctx, "自動の同期", problem, 2)
 }
 
-func (r *Runner) run(ctx context.Context, ids []int64, fresh bool) {
+// checkErrors は、半数以上の人の同期に失敗していたらエラーを返す。1人だけの問題では知らせない
+func (r *Runner) checkErrors(ctx context.Context, users int, since time.Time) error {
+	failed, err := r.store.CountSyncErrors(ctx, since)
+	if err == nil && failed > 0 && failed*2 >= users {
+		err = fmt.Errorf("could not sync %d of %d users", failed, users)
+		slog.Error("too many failures", "error", err)
+	}
+	return err
+}
+
+func (r *Runner) run(ctx context.Context, ids []int64, fresh bool) error {
 	if len(ids) == 0 {
-		return
+		return nil
 	}
 	start := time.Now()
-	if err := r.exec(ctx, ids, fresh); err != nil && ctx.Err() == nil {
+	err := r.exec(ctx, ids, fresh)
+	if err != nil && ctx.Err() == nil {
 		slog.Error("sync failed", "error", err)
 		if err := r.store.MarkSyncFailed(ctx, ids, start); err != nil {
 			slog.Error("could not save the sync failure", "error", err)
 		}
 	}
 	slog.Info("sync finished", "scheduled", fresh, "users", len(ids), "ms", time.Since(start).Milliseconds())
+	return err
 }
 
 func (r *Runner) command(ctx context.Context, ids []int64, fresh bool) error {
