@@ -15,8 +15,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 NONCE_SIZE = 12
 # 同期中の印の期限。同期中は延ばし続け、異常終了した時だけ期限が切れる
 LEASE_SECONDS = 600
-# 通知の送信中に異常終了した時に、送り直せるようになるまでの秒数
-SENDING_SECONDS = 900
+# 通知の送信中の印の期限。送信中は延ばし続け、異常終了した時だけ期限が切れて送り直せる
+SENDING_SECONDS = 150
 # 登録済みの予定の控えを使う期間。全員が同時に読み直さないよう、この範囲でばらつかせる
 EVENTS_TTL = (18 * 3600, 24 * 3600)
 
@@ -87,7 +87,9 @@ class Store:
 
     @locked
     def renew(self):
-        """このプロセスが同期中の全員の期限を延ばす"""
+        """このプロセスが同期中の人と、送信中の通知の期限を延ばす"""
+        self.db.execute('UPDATE soon_sent SET retry_at = ? WHERE sent_by = ?',
+                        (int(time.time()) + SENDING_SECONDS, self.owner))
         self.db.execute('UPDATE users SET locked_until = ? WHERE locked_by = ?',
                         (int(time.time()) + LEASE_SECONDS, self.owner))
 
@@ -163,20 +165,40 @@ class Store:
                             (user.id, self.owner))
 
     @locked
-    def claim_soon(self, user_id, video_id, start_at):
+    def claim_soon(self, user_id, video_id, start_at, text):
         """「もうすぐ開始」をまだ送っていない時だけ True を返す。手動の同期で何度も届くのを防ぐ"""
         now = int(time.time())
         return self.db.execute("""
-            INSERT INTO soon_sent (user_id, video_id, start_at, retry_at) VALUES (?, ?, ?, ?)
-            ON CONFLICT DO UPDATE SET retry_at = excluded.retry_at WHERE retry_at BETWEEN 1 AND ?""",
-            (user_id, video_id, start_at, now + SENDING_SECONDS, now)).rowcount == 1
+            INSERT INTO soon_sent (user_id, video_id, start_at, retry_at, text, sent_by)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO UPDATE SET retry_at = excluded.retry_at, text = excluded.text,
+                sent_by = excluded.sent_by
+            WHERE retry_at BETWEEN 1 AND ?""",
+            (user_id, video_id, start_at, now + SENDING_SECONDS, text, self.owner, now)).rowcount == 1
+
+    @locked
+    def claim_unsent(self):
+        """送れなかった通知のうち、配信がまだ始まっていないものを、利用者ごとに返す"""
+        now = int(time.time())
+        unsent = {}
+        for row in self.db.execute("""
+                UPDATE soon_sent SET retry_at = ?, sent_by = ?
+                WHERE retry_at BETWEEN 1 AND ? AND start_at > ? AND user_id IN (
+                    SELECT id FROM users
+                    WHERE notify_soon AND discord_webhook IS NOT NULL AND NOT webhook_failed)
+                RETURNING user_id, video_id, start_at, text""",
+                (now + SENDING_SECONDS, self.owner, now, now)).fetchall():
+            unsent.setdefault(row['user_id'], []).append(
+                (row['text'], (row['video_id'], row['start_at'])))
+        return unsent
 
     @locked
     def finish_soon(self, user_id, keys, sent):
-        """送れたら送信済みにし、送れなければ次の同期で送り直せるようにする"""
+        """送れたら送信済みにし、送れなければすぐに送り直せるようにする"""
         self.db.executemany(
-            'UPDATE soon_sent SET retry_at = ? WHERE user_id = ? AND video_id = ? AND start_at = ?',
-            [(0 if sent else 1, user_id, *key) for key in keys])
+            "UPDATE soon_sent SET retry_at = ?, sent_by = '' "
+            'WHERE user_id = ? AND video_id = ? AND start_at = ? AND sent_by = ?',
+            [(0 if sent else 1, user_id, *key, self.owner) for key in keys])
 
     @locked
     def clean(self):

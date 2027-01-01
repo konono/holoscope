@@ -71,6 +71,9 @@ var migrations = []string{
 	ALTER TABLE users ADD COLUMN calendar_claim TEXT NOT NULL DEFAULT '';
 	ALTER TABLE users ADD COLUMN calendar_claim_until INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE soon_sent ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;`,
+	// text は送り直すための本文、sent_by は送信中のプロセス
+	`ALTER TABLE soon_sent ADD COLUMN text TEXT NOT NULL DEFAULT '';
+	ALTER TABLE soon_sent ADD COLUMN sent_by TEXT NOT NULL DEFAULT '';`,
 }
 
 type User struct {

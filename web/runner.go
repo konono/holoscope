@@ -19,6 +19,10 @@ const (
 	scheduledTimeout = 30 * time.Minute
 	manualTimeout    = 10 * time.Minute
 
+	// 送れなかった「もうすぐ開始」の通知を送り直す間隔。次の定期の同期では開始に間に合わない
+	resendInterval = time.Minute
+	resendTimeout  = 5 * time.Minute
+
 	// 1人が手動の同期と推しの保存で始められるのは、1時間にこの回数まで
 	requestLimit  = 10
 	requestWindow = time.Hour
@@ -31,6 +35,8 @@ type Runner struct {
 	config *Config
 	// exec は指定した利用者を同期する。fresh なら必ず最新の情報を取得する。テストで差し替える
 	exec func(ctx context.Context, ids []int64, fresh bool) error
+	// resend は、送れなかった通知を送り直す。テストで差し替える
+	resend func(ctx context.Context) error
 
 	mu sync.Mutex
 	// 手動の同期の、待機中と実行中の利用者
@@ -46,6 +52,7 @@ func NewRunner(config *Config, store *Store) *Runner {
 		recent: map[int64][]time.Time{},
 		wake:   make(chan struct{}, 1)}
 	r.exec = r.command
+	r.resend = func(ctx context.Context) error { return r.start(ctx, resendTimeout, "--resend") }
 	return r
 }
 
@@ -113,7 +120,27 @@ func (r *Runner) Loop(ctx context.Context) {
 			}
 		}
 	})
+	wg.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(resendInterval):
+				r.resendNotices(ctx)
+			}
+		}
+	})
 	wg.Wait()
+}
+
+func (r *Runner) resendNotices(ctx context.Context) {
+	found, err := r.store.HasUnsentNotices(ctx)
+	if err == nil && found {
+		err = r.resend(ctx)
+	}
+	if err != nil && ctx.Err() == nil {
+		slog.Error("could not resend notices", "error", err)
+	}
 }
 
 func (r *Runner) runPending(ctx context.Context) {
@@ -152,7 +179,7 @@ func (r *Runner) run(ctx context.Context, ids []int64, fresh bool) {
 
 func (r *Runner) command(ctx context.Context, ids []int64, fresh bool) error {
 	timeout := manualTimeout
-	args := slices.Clone(r.config.RunnerCommand[1:])
+	var args []string
 	if fresh {
 		timeout = scheduledTimeout
 		args = append(args, "--fresh")
@@ -160,6 +187,12 @@ func (r *Runner) command(ctx context.Context, ids []int64, fresh bool) error {
 	for _, id := range ids {
 		args = append(args, strconv.FormatInt(id, 10))
 	}
+	return r.start(ctx, timeout, args...)
+}
+
+// start は web_runner を起動し、終わるまで待つ
+func (r *Runner) start(ctx context.Context, timeout time.Duration, args ...string) error {
+	args = append(slices.Clone(r.config.RunnerCommand[1:]), args...)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.config.RunnerCommand[0], args...)

@@ -165,7 +165,10 @@ class World:
         with patch.object(runner, 'build', return_value=self.youtube), \
                 patch.object(runner, 'build_calendar', self._connect), \
                 patch('requests.get', self._get), patch('requests.post', self._post):
-            runner.run(list(user_ids), env, fresh)
+            if user_ids:
+                runner.run(list(user_ids), env, fresh)
+            else:
+                runner.resend(env)
         return [text for _, text in self.sent]
 
 

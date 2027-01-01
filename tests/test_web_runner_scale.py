@@ -246,27 +246,92 @@ def test_deleted_webhook_is_not_used_again(world):
         assert post.call_count == 1
 
 
-@pytest.mark.parametrize('failure', [
-    {'side_effect': requests.ReadTimeout()}, {'return_value': reply(429, **{'Retry-After': '0'})}])
-def test_soon_is_sent_again_after_a_failure(world, failure):
-    world.add_user(1, OKAYU)
-    world.videos = [video(vid(1), OKAYU, arrow.utcnow().shift(minutes=10).floor('second'))]
-    world.run(1)
-    with patch.object(world, '_post', **failure):
-        world.run(1)
-    assert world.run(1, fresh=False) == ['【通知】配信がもうすぐ開始されます！']
-    assert world.run(1, fresh=False) == []
+class Crash(BaseException):
+    pass
 
 
-def test_soon_is_sent_again_after_a_crash_while_sending(world):
+SOON = '【通知】配信がもうすぐ開始されます！'
+
+
+def simulate(world, discord, start=10, minutes=31, crash_at=None):
+    """本番と同じ周期 (同期は15分、送り直しは1分ごと) で時刻を進め、通知が届いた分を返す
+
+    discord(分) は、その時刻に Discord が返す応答か例外
+    """
+    real, begin, delivered = time.time, arrow.utcnow().floor('second'), []
+    world.videos = [video(vid(1), OKAYU, begin.shift(minutes=start))]
+    world.run(1)  # 予定を登録しておく
+    for minute in range(minutes):
+        def post(url, json, **_):
+            response = discord(minute)
+            if isinstance(response, Exception):
+                raise response
+            if response.ok and SOON in json['content']:
+                delivered.append(minute)
+            return response
+        with patch('time.time', lambda: real() + minute * 60), \
+                patch('arrow.utcnow', lambda: begin.shift(minutes=minute)), \
+                patch.object(world, '_post', post), patch.object(notify.time, 'sleep'):
+            if minute == crash_at:
+                # 送信中の印を付けた直後に異常終了し、送信も記録もされなかった
+                with patch.object(runner.Runner, 'notify'):
+                    world.run(1)
+            elif minute % 15 == 0:
+                world.run(1)
+            else:
+                world.run()
+    return delivered
+
+
+@pytest.mark.parametrize('error', [
+    requests.ReadTimeout(), requests.ConnectionError(), reply(503), reply(429, **{'Retry-After': '0'})])
+def test_soon_arrives_before_the_stream_after_a_failure(world, error):
     world.add_user(1, OKAYU)
-    world.videos = [video(vid(1), OKAYU, arrow.utcnow().shift(minutes=10).floor('second'))]
-    world.run(1)
-    with patch.object(runner.Runner, 'notify'):  # 送信も、結果の記録もされない
-        world.run(1)
-    assert world.run(1) == []  # 送信中かもしれない間は送らない
+    assert simulate(world, lambda minute: error if minute < 3 else reply(204)) == [3]
+
+
+def test_soon_arrives_before_the_stream_after_a_crash(world):
+    world.add_user(1, OKAYU)
+    delivered = simulate(world, lambda _: reply(204), crash_at=0)
+    assert len(delivered) == 1 and 0 < delivered[0] < 10
+
+
+def test_soon_is_sent_once_when_discord_works(world):
+    world.add_user(1, OKAYU)
+    assert simulate(world, lambda _: reply(204)) == [0]
+
+
+def test_soon_is_not_sent_after_the_stream_started(world):
+    world.add_user(1, OKAYU)
+    assert simulate(world, lambda minute: reply(503) if minute < 12 else reply(204)) == []
+
+
+def test_unsent_notices_respect_the_current_settings(world):
+    world.add_user(1, OKAYU)
+
+    def discord(minute):
+        if minute == 1:
+            world_db = sqlite3.connect(world.path)
+            with world_db:
+                world_db.execute('UPDATE users SET notify_soon = 0')
+        return reply(503) if minute < 2 else reply(204)
+    assert simulate(world, discord) == []
+
+
+def test_notices_being_sent_are_not_taken_by_another_process(world):
+    world.add_user(1, OKAYU)
+    first, second = open_store(world), open_store(world)
+    start = int(time.time()) + 600
+    assert first.claim_soon(1, 'v', start, 'text') and not second.claim_unsent()
+    world.db.execute('UPDATE soon_sent SET retry_at = ?', (int(time.time()) + 1,))
+    first.renew()  # 送信の順番待ちが長引いても、期限は切れない
+    assert world.db.execute('SELECT retry_at FROM soon_sent').fetchone()[0] > time.time() + 100
     world.db.execute('UPDATE soon_sent SET retry_at = 1')
-    assert len(world.run(1)) == 1
+    assert second.claim_unsent() == {1: [('text', ('v', start))]} and not first.claim_unsent()
+    first.finish_soon(1, [('v', start)], sent=False)  # 期限切れの後の記録は無視する
+    assert not first.claim_unsent()
+    second.finish_soon(1, [('v', start)], sent=True)
+    assert not first.claim_unsent()
 
 
 def open_store(world):

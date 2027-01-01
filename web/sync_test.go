@@ -206,3 +206,31 @@ func TestDeletedWebhookIsShown(t *testing.T) {
 	_, body = b.do("GET", "/", nil)
 	check(t, !strings.Contains(body, "通知を止めています"), "saving a new webhook should clear the warning")
 }
+
+func TestUnsentNoticesAreResentUntilTheStreamStarts(t *testing.T) {
+	a, _, _ := memberApp(t)
+	r, calls := a.server.runner, 0
+	r.resend = func(context.Context) error { calls++; return nil }
+	now := time.Now().Unix()
+	for _, c := range []struct {
+		name             string
+		startAt, retryAt int64
+		want             int
+	}{
+		{"sent", now + 300, 0, 0}, {"being sent", now + 300, now + 100, 0},
+		{"failed", now + 300, 1, 1}, {"interrupted", now + 300, now - 1, 1}, {"already started", now - 1, 1, 0},
+	} {
+		calls = 0
+		a.store.db.Exec("DELETE FROM soon_sent")
+		a.store.db.Exec("INSERT INTO soon_sent (user_id, video_id, start_at, retry_at) VALUES (1, 'v', ?, ?)", c.startAt, c.retryAt)
+		r.resendNotices(t.Context())
+		check(t, calls == c.want, c.name)
+	}
+}
+
+func TestResendCommand(t *testing.T) {
+	a := newApp(t)
+	a.config.RunnerDir = t.TempDir()
+	a.config.RunnerCommand = []string{"sh", "-c", `test "$*" = "--resend"`, "sh"}
+	check(t, a.server.runner.resend(t.Context()) == nil, "should start web_runner with --resend")
+}

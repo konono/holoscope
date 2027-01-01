@@ -98,6 +98,14 @@ func (s *Store) SyncTargets(ctx context.Context, allowed func(email string) bool
 	return ids, rows.Err()
 }
 
+// HasUnsentNotices は、送れなかった「もうすぐ開始」の通知のうち、配信がまだ始まっていないものがあれば true を返す
+func (s *Store) HasUnsentNotices(ctx context.Context) (found bool, err error) {
+	now := time.Now().Unix()
+	err = s.db.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM soon_sent WHERE retry_at BETWEEN 1 AND ? AND start_at > ?)", now, now).Scan(&found)
+	return found, err
+}
+
 // MarkSyncFailed は、web_runner が結果を書けずに終わった利用者を失敗にする
 func (s *Store) MarkSyncFailed(ctx context.Context, ids []int64, since time.Time) error {
 	for _, id := range ids {

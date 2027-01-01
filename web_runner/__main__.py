@@ -1,6 +1,7 @@
 """指定された利用者の予定を同期する
 
-Web のプロセスから `python -m web_runner [--fresh] <利用者 ID>...` で呼ばれる
+Web のプロセスから `python -m web_runner [--fresh] <利用者 ID>...` で呼ばれる。
+`--resend` を付けると、送れなかった通知だけを送り直す
 """
 
 import argparse
@@ -11,6 +12,7 @@ import time
 import traceback
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import arrow
 from googleapiclient.discovery import build
@@ -37,16 +39,16 @@ def describe(error):
 
 
 class Runner:
-    def __init__(self, env, fresh):
+    def __init__(self, env, fresh, notices_per_second):
         self.env = env
         self.fresh = fresh
         # 全員を同じ時刻で判定する
         self.now = arrow.utcnow()
         self.threads = int(env.get('SYNC_THREADS') or 5)
-        # 定期と手動の同期は別のプロセスで同時に動くため、合計で上限に収まるように分ける。
+        # 定期、手動、通知の送り直しは別のプロセスで同時に動くため、合計で上限に収まるように分ける。
         # 上限は Google が1分10,000回、Discord が1秒50回
         self.google = Limiter(6000 if fresh else 2000)
-        self.discord = Limiter((30 if fresh else 10) * 60)
+        self.discord = Limiter(notices_per_second * 60)
         self.store = Store(env['DATABASE_PATH'], env['ENCRYPTION_KEY'])
         self.health = WebHealth(self.store, env.get('ALERT_WEBHOOK_URL'))
         youtube = build('youtube', 'v3', developerKey=env['YOUTUBE_API_KEY'])
@@ -54,27 +56,44 @@ class Runner:
         self.members = load_members()
 
     def run(self, user_ids):
-        finished = threading.Event()
-        threading.Thread(target=self.keep_locks, args=(finished,), daemon=True).start()
-        try:
-            # 同期を先に終わらせてから、残りの通知を待つ
-            with ThreadPoolExecutor(self.threads) as self.notifications, \
-                    ThreadPoolExecutor(self.threads) as users:
-                counts = Counter(users.map(self.sync, self.store.oldest_first(user_ids)))
-        finally:
-            finished.set()
+        # 同期を先に終わらせてから、残りの通知を待つ
+        with self.locks_kept(), ThreadPoolExecutor(self.threads) as self.notifications, \
+                ThreadPoolExecutor(self.threads) as users:
+            counts = Counter(users.map(self.sync, self.store.oldest_first(user_ids)))
         self.store.clean()
         self.source.save()
         log.info(f'results: {dict(counts)}, YouTube quota used today: {self.source.quota.used}')
         self.report_health()
 
-    def keep_locks(self, finished):
-        """同期が長引いても、別のプロセスが同じ人の同期を始めないようにする"""
-        while not finished.wait(RENEW_SECONDS):
-            try:
-                self.store.renew()
-            except Exception as e:
-                log.error(f'could not renew the locks: {describe(e)}')
+    def resend(self):
+        """送れなかった「もうすぐ開始」の通知を送り直す"""
+        unsent = self.store.claim_unsent()
+        with self.locks_kept(), ThreadPoolExecutor(self.threads) as notifications:
+            for user_id, messages in unsent.items():
+                notifications.submit(self.resend_to, user_id, messages)
+        log.info(f'resent notices to {len(unsent)} users')
+
+    def resend_to(self, user_id, messages):
+        user = self.store.user(user_id)
+        if user and user.webhook_url:
+            self.notify(user, messages)
+
+    @contextmanager
+    def locks_kept(self):
+        """処理が長引いても、別のプロセスが同じ人の同期や同じ通知の送信を始めないようにする"""
+        finished = threading.Event()
+
+        def keep():
+            while not finished.wait(RENEW_SECONDS):
+                try:
+                    self.store.renew()
+                except Exception as e:
+                    log.error(f'could not renew the locks: {describe(e)}')
+        threading.Thread(target=keep, daemon=True).start()
+        try:
+            yield
+        finally:
+            finished.set()
 
     def claim(self, user_id):
         # 手動の同期は、定期の同期が同じ人を処理し終えるまで待つ
@@ -151,15 +170,23 @@ class Runner:
 
 def run(user_ids, env, fresh=True):
     """fresh なら最新の配信情報を取得する。そうでなければ、カレンダーの方を必ず読み直す"""
-    Runner(env, fresh).run(user_ids)
+    Runner(env, fresh, 30 if fresh else 10).run(user_ids)
+
+
+def resend(env):
+    Runner(env, True, 5).resend()
 
 
 def main():
     parser = argparse.ArgumentParser(prog='web_runner')
     parser.add_argument('--fresh', action='store_true', help='必ず最新の情報を取得する')
-    parser.add_argument('user_ids', type=int, nargs='+')
+    parser.add_argument('--resend', action='store_true', help='同期せず、送れなかった通知だけを送り直す')
+    parser.add_argument('user_ids', type=int, nargs='*')
     args = parser.parse_args()
-    run(args.user_ids, os.environ, args.fresh)
+    if args.resend:
+        resend(os.environ)
+    else:
+        run(args.user_ids, os.environ, args.fresh)
 
 
 if __name__ == '__main__':

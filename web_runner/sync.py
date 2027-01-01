@@ -229,7 +229,7 @@ def texts(user, store, messages):
     for (kind, video_id), (start_at, text) in messages.items():
         if kind == 'added' and user.quiet:
             continue
-        if kind == 'soon' and not store.claim_soon(user.id, video_id, start_at):
+        if kind == 'soon' and not store.claim_soon(user.id, video_id, start_at, text):
             continue
         yield text, (video_id, start_at) if kind == 'soon' else None
 
