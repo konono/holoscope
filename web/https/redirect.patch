@@ -1,0 +1,13 @@
+リダイレクトを sptth がたどらず、そのままブラウザーに返すようにする。
+これがないと /login の移動先と Cookie が失われ、Google でログインできない。
+
+--- a/src/proxy.rs
++++ b/src/proxy.rs
+@@ -72,6 +72,7 @@
+         routes: Arc::new(routes),
+         client: reqwest::Client::builder()
+             .use_rustls_tls()
++            .redirect(reqwest::redirect::Policy::none())
+             .connect_timeout(UPSTREAM_CONNECT_TIMEOUT)
+             .timeout(UPSTREAM_REQUEST_TIMEOUT)
+             .build()
