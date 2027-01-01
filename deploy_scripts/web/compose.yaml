@@ -1,13 +1,13 @@
-# 使い方: hololine.env.example を hololine.env にコピーして書き込み、このフォルダで
+# 使い方: holoscope.env.example を holoscope.env にコピーして書き込み、このフォルダで
 #   docker compose up -d --build                    (localhost:8080 だけで待ち受ける)
 #   docker compose --profile tunnel up -d --build   (Cloudflare Tunnel で公開する)
-name: hololine
+name: holoscope
 
 services:
-  hololine:
+  holoscope:
     build: ../..
-    image: localhost/hololine:current
-    env_file: hololine.env
+    image: localhost/holoscope:current
+    env_file: holoscope.env
     ports:
       - "127.0.0.1:${PORT:-8080}:8080"
     volumes:
@@ -19,7 +19,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 45s
     healthcheck:
-      test: [CMD, hololine, health]
+      test: [CMD, holoscope, health]
       interval: 30s
       timeout: 5s
       start_period: 30s
@@ -35,7 +35,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     depends_on:
-      hololine:
+      holoscope:
         condition: service_healthy
 
 volumes:

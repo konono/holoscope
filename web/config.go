@@ -50,7 +50,7 @@ func LoadConfig() (*Config, error) {
 
 	c := &Config{
 		Listen:        optional("LISTEN", "127.0.0.1:8080"),
-		DatabasePath:  optional("DATABASE_PATH", "data/hololine.db"),
+		DatabasePath:  optional("DATABASE_PATH", "data/holoscope.db"),
 		MembersFile:   optional("MEMBERS_FILE", "../holoscope/members.toml"),
 		RunnerCommand: strings.Fields(optional("RUNNER_COMMAND", "uv run --quiet python -m web_runner")),
 		RunnerDir:     optional("RUNNER_DIR", ".."),

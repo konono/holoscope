@@ -81,8 +81,8 @@ exec go run .
 description = "Build the container image for the web app and check that it works"
 run = """
 set -eu
-podman build -t localhost/hololine:test .
-tests/container_smoke.sh localhost/hololine:test
+podman build -t localhost/holoscope:test .
+tests/container_smoke.sh localhost/holoscope:test
 """
 
 [tasks.web-test]

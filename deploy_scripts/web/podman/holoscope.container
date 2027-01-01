@@ -1,20 +1,20 @@
 [Unit]
-Description=hololine web app
+Description=holoscope web app
 
 [Container]
-ContainerName=hololine
-Image=localhost/hololine:current
+ContainerName=holoscope
+Image=localhost/holoscope:current
 Pull=never
-EnvironmentFile=%h/.config/hololine/hololine.env
-Volume=hololine-data.volume:/data
-Network=hololine.network
+EnvironmentFile=%h/.config/holoscope/holoscope.env
+Volume=holoscope-data.volume:/data
+Network=holoscope.network
 # Cloudflare Tunnel を使わず、手元のリバースプロキシから接続する場合に有効にする
 # PublishPort=127.0.0.1:8080:8080
 ReadOnly=true
 Tmpfs=/tmp
 DropCapability=ALL
 NoNewPrivileges=true
-HealthCmd=hololine health
+HealthCmd=holoscope health
 HealthInterval=30s
 HealthTimeout=5s
 HealthStartPeriod=30s

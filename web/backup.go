@@ -14,7 +14,7 @@ const (
 	backupInterval = 24 * time.Hour
 	// 退会した人の情報も残るため、長くは保存しない。プライバシーポリシーの記載と合わせる
 	backupLifetime = 7 * 24 * time.Hour
-	backupLayout   = "hololine-20060102T150405Z"
+	backupLayout   = "holoscope-20060102T150405Z"
 	backupSuffix   = ".db"
 	partialSuffix  = ".partial"
 	backupTimeout  = 30 * time.Minute

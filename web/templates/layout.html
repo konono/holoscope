@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} | hololine</title>
+<title>{{.Title}} | holoscope</title>
 {{with .Refresh}}<meta http-equiv="refresh" content="{{.}};url=/">
 {{end}}<link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
-  <a class="brand" href="/">hololine</a>
+  <a class="brand" href="/">holoscope</a>
   {{with .User}}<form method="post" action="/logout"><span>{{.Email}}</span><button class="link">ログアウト</button></form>{{end}}
 </header>
 <main>

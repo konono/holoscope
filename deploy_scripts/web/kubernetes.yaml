@@ -1,12 +1,12 @@
 # 使い方:
 #   1. イメージをビルドしてレジストリに置き、下の image を書き換える
-#   2. kubectl create secret generic hololine --from-env-file=hololine.env
+#   2. kubectl create secret generic holoscope --from-env-file=holoscope.env
 #   3. kubectl apply -f kubernetes.yaml
-# 外部への公開は、環境に合わせて Ingress などで Service の hololine:80 につなぐ
+# 外部への公開は、環境に合わせて Ingress などで Service の holoscope:80 につなぐ
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: hololine-data
+  name: holoscope-data
 spec:
   accessModes: [ReadWriteOnce]
   resources:
@@ -16,7 +16,7 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: hololine
+  name: holoscope
 spec:
   # SQLite を使うため、同時に動かすのは1つだけにする
   replicas: 1
@@ -24,11 +24,11 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app: hololine
+      app: holoscope
   template:
     metadata:
       labels:
-        app: hololine
+        app: holoscope
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 45
@@ -40,11 +40,11 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: hololine
-          image: registry.example.com/hololine:1
+        - name: holoscope
+          image: registry.example.com/holoscope:1
           envFrom:
             - secretRef:
-                name: hololine
+                name: holoscope
           ports:
             - name: http
               containerPort: 8080
@@ -78,17 +78,17 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: hololine-data
+            claimName: holoscope-data
         - name: tmp
           emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: hololine
+  name: holoscope
 spec:
   selector:
-    app: hololine
+    app: holoscope
   ports:
     - port: 80
       targetPort: 8080
