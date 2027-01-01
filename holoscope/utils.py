@@ -103,7 +103,7 @@ class GoogleCalendarUtils:
         self.calendar_service = build(
             CALENDAR_API_SERVICE_NAME,
             CALENDAR_API_VERSION,
-            credentials=token_manager._get_token())
+            credentials=token_manager.get_token())
 
     def get_period(self, live_event):
         """カレンダーに登録する開始・終了時刻を返す"""

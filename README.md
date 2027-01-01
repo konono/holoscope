@@ -27,7 +27,8 @@ mise run dry-run
 | `mise run lint` | lint (ruff) |
 | `mise run dry-run` | 予定を取得して表示するだけ。カレンダーや DynamoDB には書き込まない |
 | `mise run dry-run --fallback` | ホロジュールが使えない時の代替取得 (各チャンネルのアップロード一覧) を試す |
-| `mise run start` | 本番実行。Google Calendar と DynamoDB に書き込む |
+| `mise run auth` | Google カレンダーの認証をやり直す。Google Cloud で取得した `credentials.json` が必要 |
+| `mise run start` | 本番実行。Google Calendar と DynamoDB に書き込む (DynamoDB を使う場合は `AWS_PROFILE` を指定) |
 
 ### アーキテクチャー
 
@@ -89,10 +90,9 @@ api_key = "YOUR YOUTUBE API KEY"　# YoutubeのAPI　KEY - 要変更
 webhook_url = "YOUR DISCORD WEBHOOK URL"
 # alert_webhook_url = "..."  # 異常通知だけ別のチャンネルに送る場合
 
-# AWS Lambdaで動作させる場合記述
+# Googleの認証情報と状態をDynamoDBに保存する場合記述 (AWS Lambdaでは必須)
+# AWSの認証情報は書かない。Lambdaでは実行ロール、手元ではAWS_PROFILEを使う
 [aws]
-access_key_id = 'YOUR AWS ACCESS KEY'　　　　　　　　　　　　# YoutubeのACCESS　KEY - 要変更
-secret_access_key = 'YOUR AWS SECRET KEY'　　　　# YoutubeのSECRET　KEY - 要変更
 dynamodb_table = 'holoscope'　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　#　　　dynamodbのtable名　　- 変更不要
 dynamodb_hash_key_name = 'hashKey'         #　　　dynamodbのhash key　　- 変更不要
 ```
