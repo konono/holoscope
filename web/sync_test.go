@@ -164,18 +164,45 @@ func TestRequestsAreLimitedPerUser(t *testing.T) {
 	check(t, r.RequestLimited(1), "should work again after the window")
 }
 
-func TestOnlyScheduledSyncIsFresh(t *testing.T) {
-	a := newApp(t)
+// 定期の同期が長引いていても、手動の同期はすぐに始まる
+func TestManualSyncRunsDuringScheduledSync(t *testing.T) {
+	a, _, _ := memberApp(t)
 	r := a.server.runner
-	var got []bool
+	started, finish, manual := make(chan bool), make(chan bool), make(chan bool, 1)
 	r.exec = func(_ context.Context, _ []int64, fresh bool) error {
-		got = append(got, fresh)
+		if fresh {
+			started <- true
+			<-finish
+		} else {
+			manual <- true
+		}
 		return nil
 	}
-	r.fresh = true // Loop の定期実行と同じ
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan bool)
+	go func() { r.Loop(ctx); done <- true }()
+	go func() { r.runScheduled(ctx); done <- true }()
+	<-started
+	check(t, !r.Busy(1), "a scheduled sync should not look like a manual one")
 	r.Request(1)
-	r.runPending(t.Context())
-	r.Request(1)
-	r.runPending(t.Context())
-	check(t, slices.Equal(got, []bool{true, false}), "only the scheduled sync should be fresh")
+	select {
+	case <-manual:
+	case <-time.After(5 * time.Second):
+		t.Error("the manual sync had to wait")
+	}
+	finish <- true
+	cancel()
+	<-done
+	<-done
+}
+
+func TestDeletedWebhookIsShown(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.store.db.Exec("UPDATE users SET webhook_failed = 1")
+	_, body := b.do("GET", "/", nil)
+	check(t, strings.Contains(body, "通知を止めています"), body)
+	u := &User{ID: 1, GoogleSub: "x"}
+	a.store.SaveWebhook(t.Context(), u, "https://discord.com/api/webhooks/1/x")
+	_, body = b.do("GET", "/", nil)
+	check(t, !strings.Contains(body, "通知を止めています"), "saving a new webhook should clear the warning")
 }

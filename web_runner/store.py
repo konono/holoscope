@@ -2,13 +2,29 @@
 
 import base64
 import json
+import random
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass, field
+from functools import wraps
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 NONCE_SIZE = 12
+# 同期中の印が残ったまま異常終了した時に、次の同期を受け付けるまでの秒数
+LEASE_SECONDS = 600
+# 登録済みの予定の控えを使う期間。全員が同時に読み直さないよう、この範囲でばらつかせる
+EVENTS_TTL = (18 * 3600, 24 * 3600)
+
+
+def locked(method):
+    """1つの接続を全スレッドで使うため、同時には実行しない"""
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self.lock:
+            return method(self, *args, **kwargs)
+    return wrapper
 
 
 @dataclass
@@ -21,12 +37,19 @@ class User:
     notify: dict
     # 推しを変えた直後は、追加された配信を1件ずつではなくまとめて通知する
     quiet: bool
+    # 登録済みの予定の控え (予定の ID → 内容)。信用できない時は None
+    events: dict | None = field(default=None, repr=False)
+    events_until: int = 0
 
 
 class Store:
     def __init__(self, path, encryption_key):
         # ファイルがない時に空の DB を作らない
-        self.db = sqlite3.connect(f'file:{path}?mode=rw', uri=True, timeout=10, isolation_level=None)
+        self.db = sqlite3.connect(f'file:{path}?mode=rw', uri=True, timeout=30, isolation_level=None,
+                                  check_same_thread=False)
+        self.lock = threading.RLock()
+        # WAL なので、電源断で直近の結果が失われることはあっても壊れない
+        self.db.execute('PRAGMA synchronous = NORMAL')
         self.db.execute('PRAGMA foreign_keys = ON')
         self.db.row_factory = sqlite3.Row
         self.box = AESGCM(base64.b64decode(encryption_key))
@@ -34,6 +57,33 @@ class Store:
     def _open(self, sealed, context):
         return self.box.decrypt(sealed[:NONCE_SIZE], sealed[NONCE_SIZE:], context.encode()).decode()
 
+    @locked
+    def oldest_first(self, user_ids):
+        """途中で止まっても同じ人が後回しにならないよう、最後の同期が古い順に並べる"""
+        synced = {r['id']: r['synced_at'] for r in self.db.execute('SELECT id, synced_at FROM users')}
+        return sorted((i for i in user_ids if i in synced), key=synced.get)
+
+    @locked
+    def claim(self, user_id):
+        """同期中の印を付ける。別のプロセスが同期中なら False を返す"""
+        now = int(time.time())
+        return self.db.execute('UPDATE users SET locked_until = ? WHERE id = ? AND locked_until <= ?',
+                               (now + LEASE_SECONDS, user_id, now)).rowcount == 1
+
+    @locked
+    def release(self, user_id):
+        self.db.execute('UPDATE users SET locked_until = 0 WHERE id = ?', (user_id,))
+
+    @locked
+    def forget_events(self, user_id):
+        """書き込みの途中で止まった時に古い控えを使わないよう、書き込む前に無効にする"""
+        self.db.execute('UPDATE users SET events_until = 0 WHERE id = ?', (user_id,))
+
+    @locked
+    def webhook_gone(self, user):
+        self.db.execute('UPDATE users SET webhook_failed = 1 WHERE id = ?', (user.id,))
+
+    @locked
     def user(self, user_id):
         row = self.db.execute('SELECT * FROM users WHERE id = ?', (user_id,)).fetchone()
         if not row or not row['calendar_id']:
@@ -44,20 +94,32 @@ class Store:
             id=row['id'],
             calendar_id=row['calendar_id'],
             refresh_token=self._open(row['refresh_token'], f'refresh_token:{sub}'),
-            webhook_url=self._open(webhook, f'discord_webhook:{sub}') if webhook else None,
+            webhook_url=self._open(webhook, f'discord_webhook:{sub}')
+            if webhook and not row['webhook_failed'] else None,
             channel_ids={r['channel_id'] for r in self.db.execute(
                 'SELECT channel_id FROM favorites WHERE user_id = ?', (user_id,))},
             notify={kind: bool(row[f'notify_{kind}']) for kind in ('added', 'changed', 'started', 'soon')},
-            quiet=bool(row['quiet']))
+            quiet=bool(row['quiet']),
+            events=json.loads(row['events']) if row['events_until'] > time.time() else None,
+            events_until=row['events_until'])
 
-    def save_result(self, user, status, streams=None):
-        """結果を保存する。streams が None なら、前回の配信一覧を残す"""
+    @locked
+    def save_result(self, user, status, streams=None, events=None, reread=False):
+        """結果を保存する。streams が None なら、前回の配信一覧を残す
+
+        events は登録済みの予定の控え。None なら、次の同期では Google から読み直す
+        """
+        until = 0
+        if events is not None:
+            until = int(time.time()) + random.randint(*EVENTS_TTL) if reread else user.events_until
         self.db.execute('BEGIN IMMEDIATE')
         try:
             # 実行中にカレンダーが作り直されていたら、古い結果で上書きしない
             updated = self.db.execute(
-                'UPDATE users SET sync_status = ?, synced_at = ? WHERE id = ? AND calendar_id = ?',
-                (status, int(time.time()), user.id, user.calendar_id)).rowcount
+                'UPDATE users SET sync_status = ?, synced_at = ?, events = ?, events_until = ?'
+                ' WHERE id = ? AND calendar_id = ?',
+                (status, int(time.time()), json.dumps(events or {}, ensure_ascii=False), until,
+                 user.id, user.calendar_id)).rowcount
             if updated and streams is not None:
                 self.db.execute('DELETE FROM streams WHERE user_id = ?', (user.id,))
                 self.db.executemany(
@@ -68,6 +130,7 @@ class Store:
             self.db.execute('ROLLBACK')
             raise
 
+    @locked
     def clear_quiet(self, user):
         # 実行中に推しが変更されていたら、次の同期もまとめて通知する
         current = {r['channel_id'] for r in self.db.execute(
@@ -75,21 +138,36 @@ class Store:
         if current == user.channel_ids:
             self.db.execute('UPDATE users SET quiet = 0 WHERE id = ?', (user.id,))
 
+    @locked
     def claim_soon(self, user_id, video_id, start_at):
         """「もうすぐ開始」を初めて送る時だけ True を返す。手動の同期で何度も届くのを防ぐ"""
-        self.db.execute('DELETE FROM soon_sent WHERE start_at < ?', (int(time.time()) - 86400,))
         return self.db.execute(
             'INSERT OR IGNORE INTO soon_sent (user_id, video_id, start_at) VALUES (?, ?, ?)',
             (user_id, video_id, start_at)).rowcount == 1
 
+    @locked
+    def clean(self):
+        self.db.execute('DELETE FROM soon_sent WHERE start_at < ?', (int(time.time()) - 86400,))
+
+    @locked
     def tracked_video_ids(self):
         """全員の画面に出ている、配信中とこれからの配信を返す"""
         return [r['video_id'] for r in self.db.execute('SELECT DISTINCT video_id FROM streams')]
 
+    @locked
     def state(self, key):
         row = self.db.execute('SELECT value FROM runner_state WHERE key = ?', (key,)).fetchone()
         return json.loads(row['value']) if row else {}
 
+    @locked
     def save_state(self, key, value):
         self.db.execute('INSERT INTO runner_state (key, value) VALUES (?, ?) '
                         'ON CONFLICT (key) DO UPDATE SET value = excluded.value', (key, json.dumps(value)))
+
+    @locked
+    def spend(self, day, units):
+        """消費量を足す。手動と定期の同期が同時に足しても、どちらも数える"""
+        self.db.execute("""
+            INSERT INTO runner_state (key, value) VALUES ('quota', json_object('day', ?1, 'units', ?2))
+            ON CONFLICT (key) DO UPDATE SET value = json_object('day', ?1, 'units', ?2 +
+                iif(json_extract(value, '$.day') = ?1, json_extract(value, '$.units'), 0))""", (day, units))

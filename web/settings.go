@@ -21,15 +21,17 @@ type Settings struct {
 	Favorites  map[string]bool
 	Notify     Notify
 	HasWebhook bool
+	// WebhookFailed は、通知先が Discord で削除されていれば true
+	WebhookFailed bool
 }
 
 func (s *Store) Settings(ctx context.Context, userID int64) (*Settings, error) {
 	v := &Settings{Favorites: map[string]bool{}}
 	n := &v.Notify
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT notify_added, notify_changed, notify_started, notify_soon, discord_webhook IS NOT NULL
+		SELECT notify_added, notify_changed, notify_started, notify_soon, discord_webhook IS NOT NULL, webhook_failed
 		FROM users WHERE id = ?`, userID).
-		Scan(&n.Added, &n.Changed, &n.Started, &n.Soon, &v.HasWebhook); err != nil {
+		Scan(&n.Added, &n.Changed, &n.Started, &n.Soon, &v.HasWebhook, &v.WebhookFailed); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT channel_id FROM favorites WHERE user_id = ?", userID)
@@ -82,7 +84,7 @@ func (s *Store) SaveWebhook(ctx context.Context, u *User, webhook string) error 
 	if webhook != "" {
 		sealed = s.box.Seal([]byte(webhook), webhookContext(u.GoogleSub))
 	}
-	_, err := s.db.ExecContext(ctx, "UPDATE users SET discord_webhook = ? WHERE id = ?", sealed, u.ID)
+	_, err := s.db.ExecContext(ctx, "UPDATE users SET discord_webhook = ?, webhook_failed = 0 WHERE id = ?", sealed, u.ID)
 	return err
 }
 

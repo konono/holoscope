@@ -1,5 +1,6 @@
 """ホロジュールと YouTube から取得した結果を、全員で使い回す"""
 
+import threading
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -39,7 +40,7 @@ class Quota:
         return state['units'] if state.get('day') == self._today() else 0
 
     def spend(self, units):
-        self.store.save_state('quota', {'day': self._today(), 'units': self.used + units})
+        self.store.spend(self._today(), units)
 
 
 class SharedYoutube(YoutubeUtils):
@@ -102,6 +103,10 @@ class Source:
         self.lists = {}
         self.restored = False
         self._prefetched = False
+        self._available = None
+        self._results = {}
+        # 取得は1つのスレッドだけが行い、ほかは結果を待つ
+        self.lock = threading.RLock()
         if not fresh:
             self._restore()
 
@@ -128,11 +133,27 @@ class Source:
 
     def available_names(self, members):
         """今も YouTube にチャンネルがあるメンバーの名前を返す"""
-        channels = self.youtube.get_channels(list(members.values()))
-        alive = {c['id'] for c in channels if c['snippet'].get('customUrl')}
-        return {name for name, channel_id in members.items() if channel_id in alive}
+        with self.lock:
+            if self._available is None:
+                channels = self.youtube.get_channels(list(members.values()))
+                alive = {c['id'] for c in channels if c['snippet'].get('customUrl')}
+                self._available = {name for name, channel_id in members.items() if channel_id in alive}
+            return self._available
+
+    def events(self, config, known_ids):
+        """推しの配信を選ぶ。推しと追跡中の配信が同じ人には、同じ結果を使い回す"""
+        listed = self.lists.get('holodule') or ()
+        key = (tuple(config.holodule.holomenbers), tuple(i for i in known_ids if i not in listed))
+        if key not in self._results:
+            importer = SharedImporter(config, self, known_ids)
+            self._results[key] = importer.live_events, importer.problem
+        return self._results[key]
 
     def videos(self, video_ids):
+        with self.lock:
+            return self._videos(video_ids)
+
+    def _videos(self, video_ids):
         if not self._prefetched:
             # 1人ずつ取得すると人数分の消費になるため、全員が追跡中の配信を先にまとめて取得する
             self._prefetched = True
@@ -156,16 +177,21 @@ class SharedImporter(Importer):
 
     def _get_video_ids(self):
         lists = self.source.lists
-        if 'holodule' not in lists:
-            try:
-                lists['holodule'] = super()._get_video_ids()
-            except requests.RequestException:
-                lists['holodule'] = None
+        with self.source.lock:
+            if 'holodule' not in lists:
+                try:
+                    lists['holodule'] = super()._get_video_ids()
+                except requests.RequestException:
+                    lists['holodule'] = None
         if lists['holodule'] is None:
             raise requests.ConnectionError
         return lists['holodule']
 
     def _get_fallback_videos(self, exclude):
+        with self.source.lock:
+            return self._find_fallback_videos(exclude)
+
+    def _find_fallback_videos(self, exclude):
         lists = self.source.lists
         if 'fallback' not in lists:
             lists['fallback'] = None

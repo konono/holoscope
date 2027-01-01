@@ -60,6 +60,11 @@ var migrations = []string{
 		PRIMARY KEY (user_id, video_id, start_at)
 	) STRICT, WITHOUT ROWID;
 	CREATE TABLE runner_state (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;`,
+	// events は登録済みの予定の控え、locked_until は同期中の印。どちらも web_runner が使う
+	`ALTER TABLE users ADD COLUMN events TEXT NOT NULL DEFAULT '{}';
+	ALTER TABLE users ADD COLUMN events_until INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN locked_until INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN webhook_failed INTEGER NOT NULL DEFAULT 0;`,
 }
 
 type User struct {
@@ -173,7 +178,7 @@ func (s *Store) SetCalendarID(ctx context.Context, userID int64, calendarID stri
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE users SET calendar_id = ?, sync_status = '', synced_at = 0, quiet = 1 WHERE id = ?", calendarID, userID); err != nil {
+		"UPDATE users SET calendar_id = ?, sync_status = '', synced_at = 0, events_until = 0, quiet = 1 WHERE id = ?", calendarID, userID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM streams WHERE user_id = ?", userID); err != nil {
