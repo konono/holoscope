@@ -205,7 +205,7 @@ func (s *Server) testWebhook(c *echo.Context) error {
 	if !s.allowTest(u.ID) {
 		return fail(http.StatusTooManyRequests, "続けて送ることはできません。少し待ってからお試しください。")
 	}
-	err = sendDiscord(ctx, s.discord, webhook, "【テスト】hololineからの通知はこのチャンネルに届きます。")
+	err = sendDiscord(ctx, s.discord, webhook, "【テスト】holoscopeからの通知はこのチャンネルに届きます。")
 	if errors.Is(err, errWebhookGone) {
 		return fail(http.StatusBadGateway, "このウェブフックは削除されているようです。Discordで作り直し、新しいURLを登録してください。")
 	}

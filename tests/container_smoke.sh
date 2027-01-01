@@ -4,7 +4,7 @@
 set -euo pipefail
 engine=${ENGINE:-podman}
 image=$1
-name=hololine-smoke-$$
+name=holoscope-smoke-$$
 trap '$engine rm -f -v "$name" >/dev/null 2>&1' EXIT
 
 ENCRYPTION_KEY=$(openssl rand -base64 32)
@@ -14,10 +14,10 @@ $engine run -d --name "$name" --read-only --tmpfs /tmp --cap-drop ALL --security
   -e GOOGLE_CLIENT_SECRET=x -e YOUTUBE_API_KEY=x -e ALLOWED_EMAILS=a@example.com "$image" >/dev/null
 
 for _ in $(seq 30); do
-  if $engine exec "$name" hololine health 2>/dev/null; then break; fi
+  if $engine exec "$name" holoscope health 2>/dev/null; then break; fi
   sleep 1
 done
-$engine exec "$name" hololine health
+$engine exec "$name" holoscope health
 url=http://$($engine port "$name" 8080/tcp | head -1)
 curl -fsS "$url/policy" | grep -q プライバシーポリシー
 # shellcheck disable=SC2016 # コンテナの中で展開する

@@ -1,4 +1,4 @@
-module github.com/konono/hololine/web
+module github.com/konono/holoscope/web
 
 go 1.27.5
 

@@ -1,4 +1,4 @@
-// hololine の Web 版。Google でログインし、推しの配信予定を入れる専用カレンダーを管理する
+// holoscope の Web 版。Google でログインし、推しの配信予定を入れる専用カレンダーを管理する
 package main
 
 import (
@@ -25,7 +25,7 @@ func main() {
 	}
 }
 
-// checkHealth は、同じコンテナで動いているアプリが応答するかを確かめる。コンテナの監視から `hololine health` で呼ばれる
+// checkHealth は、同じコンテナで動いているアプリが応答するかを確かめる。コンテナの監視から `holoscope health` で呼ばれる
 func checkHealth() error {
 	_, port, err := net.SplitHostPort(os.Getenv("LISTEN"))
 	if err != nil {

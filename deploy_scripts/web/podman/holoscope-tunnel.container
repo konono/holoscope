@@ -1,16 +1,16 @@
-# Cloudflare Tunnel。Cloudflare の画面で、転送先を http://hololine:8080 にする
+# Cloudflare Tunnel。Cloudflare の画面で、転送先を http://holoscope:8080 にする
 [Unit]
-Description=Cloudflare Tunnel for hololine
-Wants=hololine.service
-After=hololine.service
+Description=Cloudflare Tunnel for holoscope
+Wants=holoscope.service
+After=holoscope.service
 
 [Container]
-ContainerName=hololine-tunnel
+ContainerName=holoscope-tunnel
 Image=docker.io/cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
 Exec=tunnel --no-autoupdate run
 # TUNNEL_TOKEN=... の1行を書く
-EnvironmentFile=%h/.config/hololine/tunnel.env
-Network=hololine.network
+EnvironmentFile=%h/.config/holoscope/tunnel.env
+Network=holoscope.network
 ReadOnly=true
 DropCapability=ALL
 NoNewPrivileges=true

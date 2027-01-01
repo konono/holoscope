@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	sessionCookie = "hololine_session"
-	loginCookie   = "hololine_login"
+	sessionCookie = "holoscope_session"
+	loginCookie   = "holoscope_login"
 	loginLifetime = 10 * time.Minute
 )
 

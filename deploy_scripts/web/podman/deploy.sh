@@ -5,35 +5,35 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-image=localhost/hololine
-# hololine.container などが %h/.config を参照するため、XDG_CONFIG_HOME には従わない
-settings=$HOME/.config/hololine
+image=localhost/holoscope
+# holoscope.container などが %h/.config を参照するため、XDG_CONFIG_HOME には従わない
+settings=$HOME/.config/holoscope
 units=$HOME/.config/containers/systemd
 
 if [ "${1:-}" = --rollback ]; then
   podman image exists "$image:previous" || { echo "There is no previous image" >&2; exit 1; }
   podman tag "$image:previous" "$image:current"
-  systemctl --user restart hololine
+  systemctl --user restart holoscope
   echo "Rolled back"
   exit
 fi
 
 umask 077
 mkdir -p "$settings" "$units"
-if [ ! -e "$settings/hololine.env" ]; then
+if [ ! -e "$settings/holoscope.env" ]; then
   key=$(openssl rand -base64 32)
   while IFS= read -r line; do
     if [ "$line" = ENCRYPTION_KEY= ]; then line="ENCRYPTION_KEY=$key"; fi
     printf '%s\n' "$line"
-  done < ../hololine.env.example > "$settings/hololine.env"
-  echo "Created $settings/hololine.env. Fill it in and run this again."
+  done < ../holoscope.env.example > "$settings/holoscope.env"
+  echo "Created $settings/holoscope.env. Fill it in and run this again."
   exit
 fi
 
 # トンネルの設定を消したら、公開をすぐに止める
-if [ ! -e "$settings/tunnel.env" ] && [ -e "$units/hololine-tunnel.container" ]; then
-  systemctl --user stop hololine-tunnel
-  rm "$units/hololine-tunnel.container"
+if [ ! -e "$settings/tunnel.env" ] && [ -e "$units/holoscope-tunnel.container" ]; then
+  systemctl --user stop holoscope-tunnel
+  rm "$units/holoscope-tunnel.container"
   systemctl --user daemon-reload
   echo "Stopped the tunnel"
 fi
@@ -47,16 +47,16 @@ fi
 podman tag "$image:new" "$image:current"
 podman untag "$image:new" "$image:new"
 
-cp hololine.container hololine-data.volume hololine.network "$units/"
-services=(hololine)
+cp holoscope.container holoscope-data.volume holoscope.network "$units/"
+services=(holoscope)
 if [ -e "$settings/tunnel.env" ]; then
-  cp hololine-tunnel.container "$units/"
-  services+=(hololine-tunnel)
+  cp holoscope-tunnel.container "$units/"
+  services+=(holoscope-tunnel)
 fi
 systemctl --user daemon-reload
-# hololine.service は、/healthz が応答するまで起動完了にならない
+# holoscope.service は、/healthz が応答するまで起動完了にならない
 if ! systemctl --user restart "${services[@]}"; then
-  echo "Could not start. See: journalctl --user -u 'hololine*' -n 50" >&2
+  echo "Could not start. See: journalctl --user -u 'holoscope*' -n 50" >&2
   exit 1
 fi
 if [ "$(loginctl show-user "$USER" -p Linger --value)" != yes ]; then

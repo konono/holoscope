@@ -5,7 +5,7 @@ COPY web/go.mod web/go.sum ./
 RUN go mod download
 COPY web/ ./
 ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /hololine .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /holoscope .
 
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
@@ -24,9 +24,9 @@ FROM docker.io/library/python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1
 WORKDIR /app
 RUN mkdir -m 700 /data && chown 10001:10001 /data
 COPY --from=python /app /app
-COPY --from=web /hololine /usr/local/bin/hololine
+COPY --from=web /holoscope /usr/local/bin/holoscope
 ENV LISTEN=0.0.0.0:8080 \
-    DATABASE_PATH=/data/hololine.db \
+    DATABASE_PATH=/data/holoscope.db \
     MEMBERS_FILE=/app/holoscope/members.toml \
     RUNNER_DIR=/app \
     RUNNER_COMMAND="/app/.venv/bin/python -m web_runner" \
@@ -34,4 +34,4 @@ ENV LISTEN=0.0.0.0:8080 \
 USER 10001:10001
 VOLUME /data
 EXPOSE 8080
-CMD ["hololine"]
+CMD ["holoscope"]
