@@ -90,6 +90,8 @@ func (s *Server) Handler() http.Handler {
 	e.StaticFS("/", echo.MustSubFS(staticFiles, "static"))
 	e.GET("/", s.home)
 	e.GET("/healthz", s.health)
+	e.GET("/terms", s.terms)
+	e.GET("/policy", s.policy)
 	e.GET("/login", s.login)
 	e.GET("/auth/callback", s.callback)
 	e.POST("/logout", s.logout)

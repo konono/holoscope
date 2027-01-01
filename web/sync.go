@@ -106,6 +106,13 @@ func (s *Store) HasUnsentNotices(ctx context.Context) (found bool, err error) {
 	return found, err
 }
 
+// CountSyncErrors は、since 以降の同期に失敗した人数を返す
+func (s *Store) CountSyncErrors(ctx context.Context, since time.Time) (n int, err error) {
+	err = s.db.QueryRowContext(ctx,
+		"SELECT count(*) FROM users WHERE sync_status = 'error' AND synced_at >= ?", since.Unix()).Scan(&n)
+	return n, err
+}
+
 // MarkSyncFailed は、web_runner が結果を書けずに終わった利用者を失敗にする
 func (s *Store) MarkSyncFailed(ctx context.Context, ids []int64, since time.Time) error {
 	for _, id := range ids {

@@ -60,6 +60,21 @@ mise run web        # http://localhost:8080 で起動
 mise run web-test   # テスト
 ```
 
+#### バックアップと異常通知
+
+DB は1日1回、`BACKUP_DIR` (初期値は DB と同じ場所の `backups/`) に写しを作り、7日で消します。
+ディスクの故障に備えるには、別のディスクやサーバーにもコピーしてください。`ENCRYPTION_KEY` がないと認証情報を復号できないため、鍵は別の場所に保管します。
+
+戻す時は、アプリを止め、DB の `-wal` と `-shm` を消してから、バックアップを DB のファイル名でコピーします。
+
+`ALERT_WEBHOOK_URL` を設定すると、次の異常と復旧を Discord に知らせます。
+
+- ホロジュールから取得できない、または件数が激減した
+- 自動の同期が2回続けて失敗した (半数以上の人で失敗した場合を含む)
+- バックアップに失敗した
+
+サーバーごと止まった場合は知らせられません。外部の監視サービスから `/healthz` を確認してください。
+
 ### アーキテクチャー
 
 このアプリの構成要素は大まかに以下の3つです。
@@ -126,4 +141,3 @@ webhook_url = "YOUR DISCORD WEBHOOK URL"
 dynamodb_table = 'holoscope'　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　#　　　dynamodbのtable名　　- 変更不要
 dynamodb_hash_key_name = 'hashKey'         #　　　dynamodbのhash key　　- 変更不要
 ```
-

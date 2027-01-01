@@ -11,7 +11,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.7 system-ui, sans-serif; }
-header, main { max-width: 44rem; margin: 0 auto; padding: 1rem 1.25rem; }
+header, main, footer { max-width: 44rem; margin: 0 auto; padding: 1rem 1.25rem; }
 header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; }
 header form { display: flex; gap: .75rem; min-width: 0; color: var(--muted); font-size: .875rem; }
 header span { overflow: hidden; text-overflow: ellipsis; }
@@ -20,6 +20,7 @@ h2 { margin: 0 0 .5rem; font-size: 1.125rem; }
 a { color: var(--accent); }
 section, fieldset { margin: 0 0 1.5rem; padding: 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: .5rem; }
 label { display: block; padding: .375rem 0; }
+footer { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; font-size: .875rem; }
 .brand { color: inherit; font-weight: 700; text-decoration: none; }
 .note { color: var(--muted); font-size: .875rem; }
 .alert { color: var(--danger); }

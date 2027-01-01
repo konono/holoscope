@@ -28,8 +28,10 @@ func TestLoadConfig(t *testing.T) {
 	t.Setenv("BASE_URL", "http://example.com")
 	t.Setenv("ENCRYPTION_KEY", "not-a-key-value")
 	t.Setenv("ALLOWED_EMAILS", "")
+	t.Setenv("ALERT_WEBHOOK_URL", "https://example.com/not-a-key-value")
+	t.Setenv("CONTACT_URL", "javascript:alert(1)")
 	_, err = LoadConfig()
-	for _, want := range []string{"BASE_URL", "ENCRYPTION_KEY", "ALLOWED_EMAILS"} {
+	for _, want := range []string{"ALERT_WEBHOOK_URL", "CONTACT_URL", "BASE_URL", "ENCRYPTION_KEY", "ALLOWED_EMAILS"} {
 		check(t, err != nil && strings.Contains(err.Error(), want), "missing error about "+want)
 	}
 	check(t, !strings.Contains(err.Error(), "not-a-key-value"), "the key must not appear in errors")

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -53,7 +54,13 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	runnerDone := make(chan struct{})
-	go func() { runner.Loop(ctx); close(runnerDone) }()
+	go func() {
+		defer close(runnerDone)
+		var wg sync.WaitGroup
+		wg.Go(func() { runner.Loop(ctx) })
+		wg.Go(func() { store.BackupLoop(ctx, config.BackupDir, runner.alerts) })
+		wg.Wait()
+	}()
 	defer func() { stop(); <-runnerDone }()
 	failed := make(chan error, 1)
 	go func() { failed <- server.ListenAndServe() }()
