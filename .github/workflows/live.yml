@@ -1,0 +1,46 @@
+# 普段動かない代替取得が壊れていないか、実際のサイトと API に対して確認する
+name: Live check
+
+on:
+  schedule:
+    - cron: '0 3 * * 1' # 月曜 12:00 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+      - name: Create config.toml
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          if [ -z "$YOUTUBE_API_KEY" ]; then
+            echo "::error::The YOUTUBE_API_KEY secret is not set"
+            exit 1
+          fi
+          cat > config.toml <<EOF
+          [general]
+          loglevel = "INFO"
+          logdir = "log"
+          logfile = "holoscope.log"
+
+          [holodule]
+          holomenbers = ["猫又おかゆ", "大空スバル"]
+          holodule_url = "https://schedule.hololive.tv"
+
+          [youtube]
+          api_key = "$YOUTUBE_API_KEY"
+          EOF
+      - name: Holodule
+        run: mise run dry-run
+      - name: Fallback (uploads playlists)
+        if: ${{ !cancelled() }}
+        run: mise run dry-run --fallback

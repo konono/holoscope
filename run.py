@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
+import argparse
 import logging
 from logging import FileHandler
 from logging import Formatter
@@ -53,16 +54,22 @@ def set_file_handler(logdir, logfile, loglevel):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--dry-run', action='store_true',
+                        help='取得した予定を表示するだけで、どこにも書き込まない')
+    parser.add_argument('--fallback', action='store_true',
+                        help='ホロジュールを使わず、代替のアップロード一覧から取得する (--dry-run 専用)')
+    args = parser.parse_args()
+    if args.fallback and not args.dry_run:
+        parser.error('--fallback は --dry-run と一緒に指定してください')
     cl = ConfigLoader()
     cnf = cl.config
+    cnf.general.dry_run = args.dry_run
     stream_handler = set_stream_handler(cnf.general.loglevel)
     file_handler = set_file_handler(cnf.general.logdir,
                                     cnf.general.logfile,
                                     cnf.general.loglevel)
     logging.basicConfig(level=NOTSET, handlers=[stream_handler, file_handler])
 
-    logging.basicConfig(
-        handlers=[stream_handler, file_handler]
-    )
-    holoscope = Holoscope(cnf)
+    holoscope = Holoscope(cnf, force_fallback=args.fallback)
     holoscope.run()

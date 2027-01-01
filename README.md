@@ -3,16 +3,31 @@ hololive schdule export to calendar.
 
 ## 概要
 
-hololineはholoviveの所属タレント(ホロメン)の予定をLineで通知してくれるアプリです。
+hololineはholoviveの所属タレント(ホロメン)の予定をGoogle Calendarに登録し、Discordで通知してくれるアプリです。
 
 動作環境は以下になります。
-  - Python3.9 on Linux/Mac(Windowsは未確認)
-    - git
-    - pipenv
-  - Python3.9 on AWS Lambda
-    - git
-    - pipenv
-    - terraform
+  - Python 3.13 (Linux/Mac、AWS Lambda)
+  - [mise](https://mise.jdx.dev/) (uv をインストールし、Python と依存は uv が管理します)
+  - terraform (AWS Lambda にデプロイする場合のみ)
+
+### セットアップ
+
+```
+mise trust
+mise install
+cp config.toml.example config.toml   # 各項目を自分の値に書き換える
+mise run test
+mise run dry-run
+```
+
+| コマンド | 内容 |
+|---|---|
+| `mise run install` | 依存のインストール |
+| `mise run test` | テスト |
+| `mise run lint` | lint (ruff) |
+| `mise run dry-run` | 予定を取得して表示するだけ。カレンダーや DynamoDB には書き込まない |
+| `mise run dry-run --fallback` | ホロジュールが使えない時の代替取得 (各チャンネルのアップロード一覧) を試す |
+| `mise run start` | 本番実行。Google Calendar と DynamoDB に書き込む |
 
 ### アーキテクチャー
 
@@ -20,6 +35,23 @@ hololineはholoviveの所属タレント(ホロメン)の予定をLineで通知�
   - importer: youtubeの動画IDを取得してくる役割を持っています、デフォルトは[holodule](https://schedule.hololive.tv/simple)から取得してきます。
   - exporter: 受け取ったLiveEventオブジェクトを使って予定を作成します、デフォルトはgoogle calendarが指定されています。
   - core:　importer/exporterのプラグイン管理、動画IDを使って動画の詳細情報を取得し、LiveEventオブジェクトを生成する役割を持っています。
+
+### ホロジュールが使えない時
+
+接続エラー、0件、前回正常時の3割未満のいずれかになると Discord に異常を通知し、1時間に1回だけ、
+各チャンネルの YouTube のアップロード一覧から3日以内の配信を探します (1回 約130ユニット)。
+登録済みの配信は、ホロジュールに載っていなくても YouTube に直接問い合わせて追跡します。
+
+### CI
+
+- `ci.yml`: push と PR で lint とテストを実行
+- `live.yml`: 毎週、実際のホロジュールと YouTube に対して通常取得と代替取得を dry-run
+  (リポジトリの secret `YOUTUBE_API_KEY` が必要。カレンダー、DynamoDB、Discord には触らない)
+
+### コラボの検出
+
+推し以外の枠は、タイトルか概要欄に推しの YouTube ハンドル (`@OozoraSubaru` など) があればコラボとして扱います。
+名前とチャンネル ID の対応は `holoscope/members.toml` にあります。新しいメンバーを推しにする場合はここに追記してください。
 
 ### configuration
 
@@ -41,6 +73,11 @@ holodule_url = 'https://schedule.hololive.tv/simple'  # holoduleのURLを記載�
 
 [youtube]
 api_key = "YOUR YOUTUBE API KEY"　# YoutubeのAPI　KEY - 要変更
+
+# Discordに通知する場合記述 (チャンネル設定 > 連携サービス > ウェブフック で取得したURL)
+[discord]
+webhook_url = "YOUR DISCORD WEBHOOK URL"
+# alert_webhook_url = "..."  # 異常通知だけ別のチャンネルに送る場合
 
 # AWS Lambdaで動作させる場合記述
 [aws]
