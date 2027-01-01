@@ -42,6 +42,16 @@ mise run dry-run
 各チャンネルの YouTube のアップロード一覧から3日以内の配信を探します (1回 約130ユニット)。
 登録済みの配信は、ホロジュールに載っていなくても YouTube に直接問い合わせて追跡します。
 
+### AWS Lambda へのデプロイ
+
+```
+export AWS_PROFILE=<profile>
+mise run plan    # ビルドして、変更内容を表示 (何も変更しない)
+mise run deploy  # 直前の plan の内容を適用
+```
+
+`config.toml` もパッケージに含まれるため、設定を変えた時も再デプロイが必要です。
+
 ### CI
 
 - `ci.yml`: push と PR で lint とテストを実行
