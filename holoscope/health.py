@@ -4,7 +4,7 @@
 import logging
 import time
 
-import boto3
+from .dynamodb import get_table
 
 log = logging.getLogger(__name__)
 
@@ -32,12 +32,7 @@ class HealthMonitor(object):
         # 同じテーブルを複数の設定で共有しても状態が混ざらないようにする
         self.hash_key = f'health:{config.google_calendar.calendar_id}'
         self._state = None
-        self.table = None
-        if config.aws.access_key_id and config.aws.secret_access_key:
-            self.table = boto3.resource(
-                'dynamodb',
-                aws_access_key_id=config.aws.access_key_id,
-                aws_secret_access_key=config.aws.secret_access_key).Table(config.aws.dynamodb_table)
+        self.table = get_table(config)
 
     @property
     def state(self) -> dict:

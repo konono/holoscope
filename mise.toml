@@ -28,6 +28,11 @@ description = "Run for real (writes to Google Calendar and DynamoDB)"
 depends = ["install"]
 run = "uv run python run.py"
 
+[tasks.auth]
+description = "Authorize Google Calendar again (needs credentials.json)"
+depends = ["install"]
+run = "uv run python auth.py"
+
 [tasks.build]
 description = "Build the Lambda package"
 run = "bash deploy_scripts/me/lambda/build_lambda.sh"
