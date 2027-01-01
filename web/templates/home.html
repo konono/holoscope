@@ -1,68 +1,92 @@
 {{template "header" .}}
-<h1>ホーム</h1>
-{{with .Message}}<p class="alert" role="alert">{{.}}</p>{{end}}
-{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
-<section>
-  <h2>推し</h2>
-  {{if .Settings.Favorites}}
-  <ul class="names">{{range .Members}}{{if index $.Settings.Favorites .ChannelID}}<li>{{.Name}}</li>{{end}}{{end}}</ul>
-  <p><a class="button secondary" href="/favorites">推しを変更</a></p>
-  {{else}}
-  <p>まだ選ばれていません。</p>
-  <p><a class="button" href="/favorites">推しを選ぶ</a></p>
-  {{end}}
-</section>
-<section>
-  <h2>Discord通知</h2>
-  {{if .Settings.WebhookFailed}}<p class="alert" role="alert">通知先のウェブフックがDiscordで削除されたため、通知を止めています。もう一度登録してください。</p>
-  {{else}}<p>{{if .Settings.HasWebhook}}通知先を登録済みです。{{else}}通知先は登録されていません（任意）。{{end}}</p>{{end}}
-  <p><a class="button secondary" href="/notifications">通知を設定</a></p>
-</section>
-<section>
-  <h2>カレンダー</h2>
+<h1 class="mb-6">ホーム</h1>
+{{template "messages" .}}
+<div class="grid items-start gap-6 lg:grid-cols-[1fr_20rem] lg:grid-rows-[auto_1fr]">
+<section class="card">
+  <div class="card-header"><div><h2>{{if or .Settings.Favorites .Reconnect (not .User.CalendarID) (eq .Sync.Status "calendar_missing")}}これからの配信{{else}}はじめかた{{end}}</h2>{{if .Settings.Favorites}}<p class="hint">Googleカレンダーの「ホロライブ配信予定」に自動で入ります。</p>{{end}}</div>{{if .User.CalendarID}}<a class="link text-sm" href="https://calendar.google.com/calendar/" rel="noreferrer">Googleカレンダーを開く</a>{{end}}</div>
   {{if .Reconnect}}
-  <p class="alert" role="alert">Googleとの連携が切れているため、更新を止めています。もう一度接続してください。</p>
-  <p><a class="button" href="/login?consent=1">Googleに再接続</a></p>
-  {{else if not .User.CalendarID}}
-  <p>配信予定を入れるカレンダーが、まだ作成されていません。</p>
-  <form method="post" action="/calendar"><button class="button">カレンダーを作成</button></form>
-  {{else if and (eq .Sync.Status "calendar_missing") (not .Sync.Busy)}}
-  <p class="alert" role="alert">「ホロライブ配信予定」カレンダーが見つからないため、更新を止めています。Googleカレンダーで削除された可能性があります。</p>
-  <form method="post" action="/calendar"><button class="button">新しいカレンダーを作成</button></form>
-  {{else}}
-  {{if .Sync.Busy}}
-  <p role="status">同期しています。終わると、この画面に結果が出ます。</p>
-  {{else if not .Sync.Status}}
-  <p>{{if .Settings.Favorites}}まだ同期していません。{{else}}推しを選ぶと、すぐに同期が始まります。{{end}}</p>
-  {{else if eq .Sync.Status "ok"}}
-  <p>{{.Sync.Last}} に同期しました。</p>
-  {{else if eq .Sync.Status "partial"}}
-  <p class="alert" role="alert">{{.Sync.Last}} に同期しましたが、一部の配信を反映できませんでした。次の同期でもう一度試します。</p>
-  {{else}}
-  <p class="alert" role="alert">{{.Sync.Last}} の同期に失敗しました。次の同期でもう一度試します。</p>
-  {{end}}
-  {{if and .Settings.Favorites (not .Sync.Busy)}}
-  <p class="note">15分ごとに自動で同期します。次は {{.Sync.Next}} ごろです。「今すぐ同期」では、最大5分前に取得した情報を使うことがあります。</p>
-  {{end}}
-  <div class="actions">
-    {{if and .Settings.Favorites (not .Sync.Busy)}}<form method="post" action="/sync"><button class="button">今すぐ同期</button></form>{{end}}
-    <a class="button secondary" href="https://calendar.google.com/calendar/" rel="noreferrer">Googleカレンダーを開く</a>
+  <div class="card-content">
+    <p role="alert" class="mb-4 text-destructive">Googleとの連携が切れているため、更新を止めています。もう一度接続してください。</p>
+    <a class="btn btn-primary" href="/login?consent=1">Googleに再接続</a>
   </div>
-  {{end}}
-</section>
-{{if and .Settings.Favorites .Sync.Status (not .Reconnect)}}
-<section>
-  <h2>これからの配信</h2>
-  {{if .Sync.Streams}}
-  <ul class="streams">
-    {{range .Sync.Streams}}<li><span>{{if .Live}}配信中{{else}}{{.Start}}{{end}}</span> <a href="https://www.youtube.com/watch?v={{.VideoID}}" rel="noreferrer">{{.Title}}</a></li>
+  {{else if not .User.CalendarID}}
+  <div class="card-content">
+    <p class="mb-4">配信予定を入れるカレンダーが、まだ作成されていません。</p>
+    <form method="post" action="/calendar"><button class="btn btn-primary">カレンダーを作成</button></form>
+  </div>
+  {{else if and (eq .Sync.Status "calendar_missing") (not .Sync.Busy)}}
+  <div class="card-content">
+    <p role="alert" class="mb-4 text-destructive">「ホロライブ配信予定」カレンダーが見つからないため、更新を止めています。Googleカレンダーで削除された可能性があります。</p>
+    <form method="post" action="/calendar"><button class="btn btn-primary">新しいカレンダーを作成</button></form>
+  </div>
+  {{else if not .Settings.Favorites}}
+  <ol class="card-content space-y-6">
+    <li class="step"><span class="step-mark step-done">{{template "icon-check"}}</span><div><h3>専用のカレンダーができました</h3><p>あなたのGoogleカレンダーに「ホロライブ配信予定」が加わりました。配信予定は、すべてここに入ります。</p></div></li>
+    <li class="step"><span class="step-mark">2</span><div><h3>次は、推しを選びます</h3><p>推しを選ぶと、すぐに配信予定を調べてカレンダーに入れます。必要な設定はこれだけです。</p><a class="btn btn-primary mt-3" href="/favorites">推しを選ぶ</a></div></li>
+    <li class="step"><span class="step-mark step-later">3</span><div><h3>お好みで、通知を決めます</h3><p>配信が始まる前に知らせてほしい時だけ、あとから設定します。<a class="link" href="/help#remind">通知の選び方</a></p></div></li>
+  </ol>
+  {{else if .Sync.Streams}}
+  {{range .Sync.Days}}
+  <h3 class="border-b px-6 py-2 text-sm font-semibold {{if .Live}}bg-destructive-soft text-destructive{{else}}bg-muted text-muted-foreground{{end}}">{{.Label}}</h3>
+  <ul>
+    {{range .Streams}}<li class="flex gap-4 border-b px-6 py-3.5 last:border-b-0"><span class="w-16 shrink-0 pt-0.5"><span class="text-lg leading-none font-semibold tabular-nums">{{.Time}}</span></span><div class="min-w-0 wrap-anywhere">{{with .Channel}}<p class="text-sm text-muted-foreground">{{.}}</p>{{end}}<a class="font-medium hover:text-primary hover:underline" href="https://www.youtube.com/watch?v={{.VideoID}}" rel="noreferrer">{{.Name}}</a></div></li>
     {{end}}
   </ul>
-  {{with .Sync.More}}<p class="note">ほか{{.}}件は、カレンダーで確認できます。</p>{{end}}
+  {{end}}
+  {{with .Sync.More}}<p class="hint border-t px-6 py-3">ほか{{.}}件は、カレンダーで確認できます。</p>{{end}}
+  {{else if .Sync.Busy}}
+  <p class="card-content py-12 text-center text-muted-foreground">配信予定を調べています。</p>
+  {{else if eq .Sync.Status "error"}}
+  <p class="card-content py-12 text-center text-muted-foreground">同期に失敗したため、配信予定を表示できません。</p>
+  {{else if eq .Sync.Status "partial"}}
+  <p class="card-content py-12 text-center text-muted-foreground">一部の情報を取得できなかったため、配信予定を表示できません。</p>
+  {{else if .Sync.Status}}
+  <p class="card-content py-12 text-center text-muted-foreground">今のところ、選んだ推しの配信予定はありません。<br>予定が公開されると、自動でここに出ます。</p>
   {{else}}
-  <p>今のところ、選んだ推しの配信予定はありません。</p>
+  <p class="card-content py-12 text-center text-muted-foreground">まだ同期していません。</p>
   {{end}}
 </section>
+{{if .Settings.Favorites}}
+<section class="card overflow-hidden">
+  <div class="card-header"><h2>したいことから選ぶ</h2></div>
+  <ul class="wants">
+    <li><a href="/help#remind"><b>配信が始まる前に知らせてほしい</b><span>GoogleカレンダーかDiscordの通知を使います</span></a></li>
+    <li><a href="/help#phone"><b>スマホで予定を見たい</b><span>いつものカレンダーアプリに表示できます</span></a></li>
+    <li><a href="/favorites"><b>推しを増やしたい、減らしたい</b><span>選び直すと、予定も入れ替わります</span></a></li>
+    <li><a href="/help#missing"><b>見たい配信が出てこない</b><span>よくある理由と、確かめ方</span></a></li>
+  </ul>
+</section>
 {{end}}
-<p class="note"><a href="/account/delete">退会する</a></p>
+<div class="grid gap-6 sm:grid-cols-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:grid-cols-1">
+  {{if and .User.CalendarID .Settings.Favorites (not .Reconnect) (or .Sync.Busy (ne .Sync.Status "calendar_missing"))}}
+  <section class="card card-content">
+    <div class="mb-3 flex items-center justify-between gap-3"><h2>同期</h2>{{if .Sync.Busy}}<span class="badge">同期中</span>{{else if not .Sync.Status}}<span class="badge">未同期</span>{{else if eq .Sync.Status "ok"}}<span class="badge badge-success">正常</span>{{else if eq .Sync.Status "partial"}}<span class="badge badge-warning">一部未反映</span>{{else}}<span class="badge badge-destructive">失敗</span>{{end}}</div>
+    {{if .Sync.Busy}}
+    <p role="status">同期しています。終わると、この画面に結果が出ます。</p>
+    {{else}}
+    {{if not .Sync.Status}}<p>まだ同期していません。</p>
+    {{else if eq .Sync.Status "ok"}}<p>{{.Sync.Last}} に同期しました。</p>
+    {{else if eq .Sync.Status "partial"}}<p role="alert">{{.Sync.Last}} に同期しましたが、一部の配信を反映できませんでした。次の同期でもう一度試します。</p>
+    {{else}}<p role="alert">{{.Sync.Last}} の同期に失敗しました。次の同期でもう一度試します。</p>{{end}}
+    <p class="hint mt-1 mb-4">15分ごとに自動で同期します。次は {{.Sync.Next}} ごろです。</p>
+    <form method="post" action="/sync"><button class="btn btn-outline w-full" aria-describedby="sync-help">今すぐ同期</button></form>
+    <p class="hint mt-2" id="sync-help">最大5分前に取得した情報を使うことがあります。</p>
+    {{end}}
+  </section>
+  {{end}}
+  {{if .Settings.Favorites}}
+  <section class="card card-content">
+    <div class="mb-3 flex items-center justify-between gap-3"><h2>推し</h2><a class="link text-sm" href="/favorites">変更する</a></div>
+    <ul class="chips">{{range .Members}}{{if index $.Settings.Favorites .ChannelID}}<li>{{.Name}}</li>{{end}}{{end}}</ul>
+  </section>
+  {{end}}
+  <section class="card card-content">
+    <div class="mb-3 flex items-center justify-between gap-3"><h2>Discord通知</h2>{{if .Settings.WebhookFailed}}<span class="badge badge-destructive">停止中</span>{{else if .Settings.HasWebhook}}<span class="badge badge-success">利用中</span>{{else}}<span class="badge">未設定</span>{{end}}</div>
+    {{if .Settings.WebhookFailed}}<p class="mb-3 text-destructive" role="alert">通知先のウェブフックがDiscordで削除されたため、通知を止めています。もう一度登録してください。</p>
+    {{else if not .Settings.HasWebhook}}<p class="mb-3 text-muted-foreground">使わなくても、カレンダーには予定が入ります。</p>{{end}}
+    <a class="link text-sm" href="/notifications">通知を設定</a>
+  </section>
+</div>
+</div>
+<p class="mt-10 text-sm"><a class="text-muted-foreground underline underline-offset-4 hover:text-foreground" href="/account/delete">退会する</a></p>
 {{template "footer" .}}

@@ -375,15 +375,19 @@ type adminPage struct {
 }
 
 var adminNotices = map[string]string{
-	"synced":       "同期を依頼しました。結果は少し後に反映されます。",
-	"blocked":      "利用を停止しました。",
-	"unblocked":    "利用を再開しました。",
-	"deleted":      "利用者を削除しました。",
-	"invited":      "招待しました。本人にこのサイトのURLを伝えてください。",
-	"uninvited":    "招待を取り消しました。",
-	"announced":    "お知らせを保存しました。",
-	"backup":       "バックアップを作成しました。",
-	"alert":        "テスト通知を送りました。Discordを確認してください。",
+	"synced":    "同期を依頼しました。結果は少し後に反映されます。",
+	"blocked":   "利用を停止しました。",
+	"unblocked": "利用を再開しました。",
+	"deleted":   "利用者を削除しました。",
+	"invited":   "招待しました。本人にこのサイトのURLを伝えてください。",
+	"uninvited": "招待を取り消しました。",
+	"announced": "お知らせを保存しました。",
+	"backup":    "バックアップを作成しました。",
+	"alert":     "テスト通知を送りました。Discordを確認してください。",
+}
+
+// 頼まれたことができなかった時
+var adminErrors = map[string]string{
 	"unreachable":  "失敗しました。サーバーのログを確認してください。",
 	"no-google":    "Googleに接続できず、削除できませんでした。時間をおいてもう一度お試しください。",
 	"not-synced":   "この利用者は、今は同期できません。",
@@ -405,7 +409,7 @@ func (s *Server) requireAdmin(next echo.HandlerFunc) echo.HandlerFunc {
 }
 
 func (s *Server) renderAdmin(c *echo.Context, name, title string, p adminPage) error {
-	p.page = page{Title: title, User: c.Get("user").(*User)}
+	p.page = page{Title: title, User: c.Get("user").(*User), Message: adminErrors[c.QueryParam("done")]}
 	p.Notice = adminNotices[c.QueryParam("done")]
 	return c.Render(http.StatusOK, name, p)
 }

@@ -1,5 +1,7 @@
 {{template "header" .}}
-<h1>{{.Title}}</h1>
-<p>{{.Message}}</p>
-<p><a class="button secondary" href="/">トップへ戻る</a></p>
+<div class="mx-auto max-w-lg py-8 text-center sm:py-16">
+<h1 class="mb-3">{{.Title}}</h1>
+<p class="mb-8 text-muted-foreground">{{.Message}}</p>
+<a class="btn btn-outline" href="/">トップへ戻る</a>
+</div>
 {{template "footer" .}}

@@ -1,0 +1,92 @@
+{{template "header" .}}
+<article class="prose">
+<h1>使い方</h1>
+<p class="text-lg">推しを選ぶと、その配信予定がGoogleカレンダーに自動で入ります。必要な設定は、推しを選ぶことだけです。</p>
+<nav class="card my-8 overflow-hidden" aria-label="したいこと">
+  <h2 class="px-6 pt-5">したいことから選ぶ</h2>
+  <ul class="toc">
+    <li><a href="#calendar">推しの配信をカレンダーに入れたい</a></li>
+    <li><a href="#phone">スマホで予定を見たい</a></li>
+    <li><a href="#remind">配信が始まる前に知らせてほしい</a></li>
+    <li><a href="#missing">見たい配信が出てこない</a></li>
+    <li><a href="#stop">予定を止めたい、やめたい</a></li>
+  </ul>
+</nav>
+<section id="calendar">
+  <h2>推しの配信をカレンダーに入れたい</h2>
+  <ol>
+    <li><a href="/favorites">推しを選ぶ</a>を開き、推しにチェックを入れて保存します。</li>
+    <li>少し待つと、<a href="/">ホーム</a>と、Googleカレンダーの「ホロライブ配信予定」に予定が出ます。</li>
+  </ol>
+  <p>そのあとは何もしなくても、15分ごとに新しい予定を加え、変わった開始時刻を直します。</p>
+  <ul>
+    <li>コラボ配信も、タイトルや概要欄に推しが載っていれば入ります。予定の名前に「コラボ」と付きます。</li>
+    <li>YouTubeへのリンクは、予定を開いた説明欄にあります。</li>
+    <li>配信が終わる時刻は前もって分からないため、予定の長さはどれも1時間です。</li>
+  </ul>
+</section>
+<section id="phone">
+  <h2>スマホで予定を見たい</h2>
+  <h3>Googleカレンダーのアプリを使う</h3>
+  <ol>
+    <li>holoscopeに登録したのと同じGoogleアカウントで、アプリにログインします。</li>
+    <li>左上のメニューを開き、「ホロライブ配信予定」にチェックが入っていることを確かめます。</li>
+  </ol>
+  <h3>iPhoneに最初から入っているカレンダーを使う</h3>
+  <ol>
+    <li>iPhoneの「設定」→「アプリ」→「カレンダー」→「カレンダーアカウント」→「アカウントを追加」→「Google」を選びます。</li>
+    <li>同じGoogleアカウントでログインし、カレンダーをオンにして保存します。</li>
+  </ol>
+  <p>古いiOSでは、「アプリ」を通らず「設定」のすぐ下に「カレンダー」があります。</p>
+  <h3>うまく表示されない時</h3>
+  <p>Googleの公式ヘルプに、詳しい確かめ方があります。</p>
+  <ul>
+    <li><a href="https://support.google.com/calendar/answer/6261951?co=GENIE.Platform%3DiOS&amp;hl=ja" rel="noreferrer">iPhoneのGoogleカレンダーのアプリ</a></li>
+    <li><a href="https://support.google.com/calendar/answer/6261951?co=GENIE.Platform%3DAndroid&amp;hl=ja" rel="noreferrer">AndroidのGoogleカレンダーのアプリ</a></li>
+    <li><a href="https://support.google.com/calendar/answer/99358?co=GENIE.Platform%3DiOS&amp;hl=ja" rel="noreferrer">iPhoneに最初から入っているカレンダー</a></li>
+  </ul>
+</section>
+<section id="remind">
+  <h2>配信が始まる前に知らせてほしい</h2>
+  <p>方法は2つあります。迷ったら、Googleカレンダーの通知がおすすめです。</p>
+  <div class="card table-wrap compare my-5">
+  <table>
+    <thead><tr><th></th><th>Googleカレンダー</th><th>Discord</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">始まる前</th><td>何分前かを自分で決める</td><td>15分前から直前まで</td></tr>
+      <tr><th scope="row">始まった時</th><td>届かない</td><td>届く</td></tr>
+      <tr><th scope="row">予定の追加や変更</th><td>届かない</td><td>届く</td></tr>
+      <tr><th scope="row">設定する場所</th><td>Googleカレンダー</td><td>holoscope</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <h3>Googleカレンダーで受け取る</h3>
+  <ol>
+    <li>パソコンで<a href="https://calendar.google.com/calendar/" rel="noreferrer">Googleカレンダー</a>を開き、右上の設定アイコンから「設定」を選びます。</li>
+    <li>左側の「マイカレンダーの設定」で、「ホロライブ配信予定」を選びます。</li>
+    <li>「予定の通知」で「通知を追加」を押し、何分前に知らせるかを決めます。</li>
+  </ol>
+  <p>Androidでは、Googleカレンダーのアプリの設定からも同じことができます。</p>
+  <h3>Discordで受け取る</h3>
+  <p><a href="/notifications">Discord通知</a>の画面で、送り先のチャンネルを登録します。友だちと使っているサーバーに流したい時も、こちらを使います。</p>
+</section>
+<section id="missing">
+  <h2>見たい配信が出てこない</h2>
+  <p>次の順に確かめてください。</p>
+  <ol>
+    <li><strong>推しに選んでいるか。</strong> <a href="/favorites">推しを選ぶ</a>で、チェックが入っているかを見ます。</li>
+    <li><strong>配信の枠が公開されているか。</strong> ホロジュールとYouTubeに出ている予定だけが対象です。SNSでの告知だけで、YouTubeの配信ページがまだない予定は入りません。公開されると、自動で入ります。</li>
+    <li><strong>同期ができているか。</strong> <a href="/">ホーム</a>の「同期」が「正常」なら問題ありません。公開されたばかりなら、「今すぐ同期」を押すと早く入ります。</li>
+    <li><strong>カレンダーが表示されているか。</strong> ホームには出るのにカレンダーに出ない時は、Googleカレンダーで「ホロライブ配信予定」にチェックが入っているかを見ます。</li>
+  </ol>
+</section>
+<section id="stop">
+  <h2>予定を止めたい、やめたい</h2>
+  <ul>
+    <li><strong>一部の推しだけ外す:</strong> <a href="/favorites">推しを選ぶ</a>でチェックを外して保存します。その推しのこれからの予定は、カレンダーからも消えます。ほかの推しが出るコラボは残ります。</li>
+    <li><strong>通知だけ止める:</strong> <a href="/notifications">Discord通知</a>で「解除する」を押します。</li>
+    <li><strong>サービスをやめる:</strong> <a href="/account/delete">退会</a>します。カレンダーを残すか、予定ごと消すかを選べます。</li>
+  </ul>
+</section>
+</article>
+{{template "footer" .}}

@@ -1,9 +1,10 @@
 {{define "admin-header"}}{{template "header" .}}
 <h1>{{.Title}}</h1>
-<nav class="tabs" aria-label="管理">
-  <a href="/admin"{{if eq .Tab "home"}} aria-current="page"{{end}}>概要</a>
-  <a href="/admin/users"{{if eq .Tab "users"}} aria-current="page"{{end}}>利用者</a>
-  <a href="/admin/invites"{{if eq .Tab "invites"}} aria-current="page"{{end}}>招待</a>
+<nav class="mt-4 tabs" aria-label="管理">
+  <a class="tab" href="/admin"{{if eq .Tab "home"}} aria-current="page"{{end}}>概要</a>
+  <a class="tab" href="/admin/users"{{if eq .Tab "users"}} aria-current="page"{{end}}>利用者</a>
+  <a class="tab" href="/admin/invites"{{if eq .Tab "invites"}} aria-current="page"{{end}}>招待</a>
 </nav>
-{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{template "messages" .}}
 {{end}}
+{{define "user-status"}}<span class="badge{{if .Problem}} badge-destructive{{else if eq .Status "正常"}} badge-success{{end}}">{{.Status}}</span>{{end}}

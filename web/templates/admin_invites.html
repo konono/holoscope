@@ -1,29 +1,35 @@
 {{template "admin-header" .}}
-{{if .OpenToAll}}<p class="alert" role="alert">ALLOWED_EMAILSが「*」なので、招待がなくても誰でも登録できます。</p>{{end}}
-<section>
-  <h2>招待する</h2>
-  <form method="post" action="/admin/invites">
-    <label for="email">Googleアカウントのメールアドレス</label>
-    <input type="email" id="email" name="email" required maxlength="254" autocomplete="off" spellcheck="false" aria-describedby="email-help">
-    <p class="note" id="email-help">メールは送りません。本人にこのサイトのURLを伝えてください。Google Cloudの公開ステータスが「テスト中」の間は、そちらのテストユーザーにも追加が必要です。</p>
-    <button class="button">招待する</button>
+{{if .OpenToAll}}<div class="alert alert-destructive" role="alert">{{template "icon-warning"}}<p>ALLOWED_EMAILSが「*」なので、招待がなくても誰でも登録できます。</p></div>{{end}}
+<div class="grid items-start gap-6 lg:grid-cols-[1fr_22rem]">
+<section class="card lg:order-last">
+  <div class="card-header"><h2>招待する</h2></div>
+  <form class="card-content" method="post" action="/admin/invites">
+    <label class="label" for="email">Googleアカウントのメールアドレス</label>
+    <input class="input" type="email" id="email" name="email" required maxlength="254" autocomplete="off" spellcheck="false" aria-describedby="email-help">
+    <p class="hint mt-2 mb-4" id="email-help">メールは送りません。本人にこのサイトのURLを伝えてください。Google Cloudの公開ステータスが「テスト中」の間は、そちらのテストユーザーにも追加が必要です。</p>
+    <button class="btn btn-primary">招待する</button>
   </form>
 </section>
-<section>
-  <h2>招待した人</h2>
+<div class="grid gap-6">
+<section class="card">
+  <div class="card-header"><h2>招待した人</h2></div>
   {{if .Invites}}
-  <p class="note">取り消すと、その人はログインできなくなり、予定の更新も止まります。登録した情報は残ります。</p>
-  <ul class="rows">{{range .Invites}}
-    <li><span class="wrap">{{if .UserID}}<a href="/admin/users/{{.UserID}}">{{.Email}}</a>（登録済み）{{else}}{{.Email}}（未登録）{{end}}</span>
-      <form method="post" action="/admin/invites/remove"><input type="hidden" name="email" value="{{.Email}}"><button class="link" aria-label="{{.Email}} の招待を取り消す">取り消す</button></form></li>{{end}}
+  <ul class="divide-y divide-border">{{range .Invites}}
+    <li class="flex items-center gap-4 py-2 pr-3 pl-6"><span class="min-w-0 grow wrap-anywhere">{{if .UserID}}<a class="link" href="/admin/users/{{.UserID}}">{{.Email}}</a>{{else}}{{.Email}}{{end}}</span>{{if .UserID}}<span class="badge badge-success">登録済み</span>{{else}}<span class="badge">未登録</span>{{end}}
+      <form method="post" action="/admin/invites/remove"><input type="hidden" name="email" value="{{.Email}}"><button class="btn px-2 text-sm text-destructive hover:bg-destructive-soft" aria-label="{{.Email}} の招待を取り消す">取り消す</button></form></li>{{end}}
   </ul>
-  {{else}}<p>まだいません。</p>{{end}}
+  <p class="hint border-t px-6 py-4">取り消すと、その人はログインできなくなり、予定の更新も止まります。登録した情報は残ります。</p>
+  {{else}}<p class="card-content text-muted-foreground">まだいません。</p>{{end}}
 </section>
 {{if .FixedInvites}}
-<section>
-  <h2>サーバーの設定で許可している人</h2>
-  <ul>{{range .FixedInvites}}<li class="wrap">{{.}}</li>{{end}}</ul>
-  <p class="note">ALLOWED_EMAILSとADMIN_EMAILSに書かれた人です。変えるには、設定ファイルを直して再起動してください。</p>
+<section class="card">
+  <div class="card-header"><h2>サーバーの設定で許可している人</h2></div>
+  <div class="card-content">
+    <ul class="space-y-1.5">{{range .FixedInvites}}<li class="wrap-anywhere">{{.}}</li>{{end}}</ul>
+    <p class="hint mt-4">ALLOWED_EMAILSとADMIN_EMAILSに書かれた人です。変えるには、設定ファイルを直して再起動してください。</p>
+  </div>
 </section>
 {{end}}
+</div>
+</div>
 {{template "footer" .}}

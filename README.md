@@ -58,6 +58,7 @@ uv run python tests/load_web_runner.py --users 1000 --threads 5
 mise run web-init   # 暗号化キー入りの web/.env を作る
 mise run web        # http://localhost:8080 で起動
 mise run web-test   # テスト
+mise run web-css    # 画面のスタイルを作り直す
 ```
 
 #### サーバーで動かす

@@ -1,23 +1,22 @@
 {{template "admin-header" .}}
-<form method="get" action="/admin/users" class="search">
-  <label for="q">メールアドレス</label>
-  <input type="search" id="q" name="q" value="{{.Query}}" autocomplete="off" spellcheck="false">
-  <label for="filter">表示する利用者</label>
-  <select id="filter" name="filter">
+<form method="get" action="/admin/users" class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end">
+  <div class="sm:w-80"><label class="label" for="q">メールアドレス</label><input class="input" type="search" id="q" name="q" value="{{.Query}}" autocomplete="off" spellcheck="false"></div>
+  <div class="sm:w-52"><label class="label" for="filter">表示する利用者</label>
+  <select class="input" id="filter" name="filter">
     <option value="">すべて</option>
     <option value="problem"{{if eq .Filter "problem"}} selected{{end}}>同期に問題あり</option>
     <option value="blocked"{{if eq .Filter "blocked"}} selected{{end}}>停止中</option>
-  </select>
-  <button class="button secondary">絞り込む</button>
+  </select></div>
+  <button class="btn btn-outline">絞り込む</button>
 </form>
 {{if .Users}}
-<div class="scroll" tabindex="0" role="region" aria-label="利用者の一覧">
+<div class="card table-wrap" tabindex="0" role="region" aria-label="利用者の一覧">
 <table>
   <thead><tr><th>メールアドレス</th><th>状態</th><th>推し</th><th>最後の同期</th><th>登録日時</th></tr></thead>
-  <tbody>{{range .Users}}<tr><td><a href="/admin/users/{{.ID}}">{{.Email}}</a>{{if .Admin}}（管理者）{{end}}</td><td>{{if .Problem}}<span class="alert">{{.Status}}</span>{{else}}{{.Status}}{{end}}</td><td>{{.Favorites}}</td><td>{{.SyncedAt}}</td><td>{{.CreatedAt}}</td></tr>
+  <tbody>{{range .Users}}<tr><td><a class="link" href="/admin/users/{{.ID}}">{{.Email}}</a>{{if .Admin}}（管理者）{{end}}</td><td>{{template "user-status" .}}</td><td>{{.Favorites}}</td><td>{{.SyncedAt}}</td><td>{{.CreatedAt}}</td></tr>
   {{end}}</tbody>
 </table>
 </div>
-{{else}}<p>該当する利用者はいません。</p>{{end}}
-<p class="actions">{{with .Previous}}<a href="{{.}}">前へ</a>{{end}} {{with .Next}}<a href="{{.}}">次へ</a>{{end}}</p>
+{{else}}<p class="card card-content py-12 text-center text-muted-foreground">該当する利用者はいません。</p>{{end}}
+{{if or .Previous .Next}}<nav class="mt-5 flex gap-3" aria-label="ページ">{{with .Previous}}<a class="btn btn-outline" href="{{.}}">前へ</a>{{end}}{{with .Next}}<a class="btn btn-outline" href="{{.}}">次へ</a>{{end}}</nav>{{end}}
 {{template "footer" .}}

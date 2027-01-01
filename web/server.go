@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	e.StaticFS("/", echo.MustSubFS(staticFiles, "static"))
 	e.GET("/", s.home)
 	e.GET("/healthz", s.health)
+	e.GET("/help", s.help)
 	e.GET("/terms", s.terms)
 	e.GET("/policy", s.policy)
 	e.GET("/login", s.login)
@@ -158,9 +159,21 @@ func (s *Server) home(c *echo.Context) error {
 		return err
 	}
 	if u == nil {
-		return c.Render(http.StatusOK, "welcome.html", page{Title: "推しの配信予定をカレンダーに"})
+		return c.Render(http.StatusOK, "welcome.html", struct {
+			page
+			OpenToAll bool
+		}{page{Title: "推しの配信予定をカレンダーに"}, s.config.AllowAll})
 	}
 	return s.renderHome(c, http.StatusOK, page{User: u})
+}
+
+// help は、ログインしていなくても読める使い方のページ
+func (s *Server) help(c *echo.Context) error {
+	u, err := s.currentUser(c)
+	if err != nil {
+		return err
+	}
+	return c.Render(http.StatusOK, "help.html", page{Title: "使い方", User: u})
 }
 
 func (s *Server) renderHome(c *echo.Context, status int, p page) error {
@@ -177,6 +190,9 @@ func (s *Server) renderHome(c *echo.Context, status int, p page) error {
 	}
 	p.Reconnect = p.Reconnect || state.Status == syncDisconnected && !state.Busy
 	p.Title = "ホーム"
+	if p.Message == "" {
+		p.Message = noticeErrors[c.QueryParam("done")]
+	}
 	return c.Render(status, "home.html", settingsPage{page: p, Settings: v, Members: s.members,
 		Notice: notices[c.QueryParam("done")], Sync: state})
 }
