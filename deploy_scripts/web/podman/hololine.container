@@ -1,0 +1,33 @@
+[Unit]
+Description=hololine web app
+
+[Container]
+ContainerName=hololine
+Image=localhost/hololine:current
+Pull=never
+EnvironmentFile=%h/.config/hololine/hololine.env
+Volume=hololine-data.volume:/data
+Network=hololine.network
+# Cloudflare Tunnel を使わず、手元のリバースプロキシから接続する場合に有効にする
+# PublishPort=127.0.0.1:8080:8080
+ReadOnly=true
+Tmpfs=/tmp
+DropCapability=ALL
+NoNewPrivileges=true
+HealthCmd=hololine health
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=30s
+# 応答しなくなったら止め、下の Restart で起動し直す
+HealthOnFailure=kill
+Notify=healthy
+StopTimeout=45
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=120
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

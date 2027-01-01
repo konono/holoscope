@@ -1,0 +1,37 @@
+# Web 版 (web/ と web_runner/) を1つのコンテナで動かす。Podman でも Docker でもビルドできる
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS web
+WORKDIR /src
+COPY web/go.mod web/go.sum ./
+RUN go mod download
+COPY web/ ./
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /hololine .
+
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
+
+FROM docker.io/library/python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS python
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+# Google API の定義は全サービス分で約100MBあるため、使う2つだけを残す
+RUN UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy uv sync --locked --no-dev --no-cache --compile-bytecode \
+    && find .venv -path '*/discovery_cache/documents/*' ! -name calendar.v3.json ! -name youtube.v3.json -delete
+COPY holoscope/ holoscope/
+COPY web_runner/ web_runner/
+RUN .venv/bin/python -m compileall -q holoscope web_runner
+
+FROM docker.io/library/python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+WORKDIR /app
+RUN mkdir -m 700 /data && chown 10001:10001 /data
+COPY --from=python /app /app
+COPY --from=web /hololine /usr/local/bin/hololine
+ENV LISTEN=0.0.0.0:8080 \
+    DATABASE_PATH=/data/hololine.db \
+    MEMBERS_FILE=/app/holoscope/members.toml \
+    RUNNER_DIR=/app \
+    RUNNER_COMMAND="/app/.venv/bin/python -m web_runner" \
+    PYTHONDONTWRITEBYTECODE=1
+USER 10001:10001
+VOLUME /data
+EXPOSE 8080
+CMD ["hololine"]

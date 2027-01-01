@@ -1,0 +1,42 @@
+# 使い方: hololine.env.example を hololine.env にコピーして書き込み、このフォルダで
+#   docker compose up -d --build                    (localhost:8080 だけで待ち受ける)
+#   docker compose --profile tunnel up -d --build   (Cloudflare Tunnel で公開する)
+name: hololine
+
+services:
+  hololine:
+    build: ../..
+    image: localhost/hololine:current
+    env_file: hololine.env
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs: /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    stop_grace_period: 45s
+    healthcheck:
+      test: [CMD, hololine, health]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+
+  tunnel:
+    profiles: [tunnel]
+    image: docker.io/cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    depends_on:
+      hololine:
+        condition: service_healthy
+
+volumes:
+  data:

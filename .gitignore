@@ -30,3 +30,5 @@ procedure
 tfplan
 web/.env
 web/data/
+deploy_scripts/web/hololine.env
+deploy_scripts/web/.env
