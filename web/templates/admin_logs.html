@@ -1,7 +1,7 @@
 {{template "admin-header" .}}
 <nav class="mb-4 flex gap-4 text-sm" aria-label="ログの絞り込み"><a class="link aria-[current]:font-semibold aria-[current]:text-foreground aria-[current]:no-underline" href="/admin/logs"{{if not .OnlyProblems}} aria-current="true"{{end}}>すべて</a><a class="link aria-[current]:font-semibold aria-[current]:text-foreground aria-[current]:no-underline" href="/admin/logs?only=problems"{{if .OnlyProblems}} aria-current="true"{{end}}>問題だけ</a></nav>
 <section class="card overflow-hidden">
-  <div class="card-header"><div><h2>{{if .OnlyProblems}}問題の記録{{else}}最近の記録{{end}}</h2><p class="hint">新しい順に、最大{{.LogEntries}}件です。アプリを再起動すると消えます。それより前は、サーバーのログで確認してください。</p></div></div>
+  <div class="card-header"><div><h2>{{if .OnlyProblems}}問題の記録{{else}}最近の記録{{end}}</h2><p class="hint">新しい順に最大{{.LogEntries}}件です。アプリを再起動すると消えます。それより前はサーバーのログで確認してください。</p></div></div>
   {{if .Logs}}<ol class="divide-y divide-border">{{range .Logs}}
     <li class="px-6 py-3"><p class="mb-1 flex items-center gap-2 text-sm text-muted-foreground tabular-nums">{{.Time}}{{if .Problem}}<span class="badge badge-destructive">問題</span>{{end}}</p><pre class="font-mono text-sm whitespace-pre-wrap wrap-anywhere">{{.Text}}</pre></li>{{end}}
   </ol>{{else}}<p class="card-content text-muted-foreground">{{if .OnlyProblems}}問題は記録されていません。{{else}}まだ記録がありません。{{end}}</p>{{end}}

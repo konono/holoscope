@@ -53,7 +53,7 @@ func TestSummaryOfOneYear(t *testing.T) {
 	text := strings.Join(strings.Fields(body), " ")
 	for _, want := range []string{
 		">4<small>回</small></a></dd></div> <div><dt>配信した日", "<dt>配信した日</dt><dd>4<small>日", "</small>6<small>時間", "show=guest\">3<small>回", "show=official\">1<small>回",
-		"土曜日の21〜24時に始まる配信が、いちばん多いです", "1月1日から記録した", "終わった時刻が分かる3回分",
+		"土曜日の21〜24時に始まる配信がいちばん多いです", "1月1日から記録した", "終わった時刻が分かる3回分",
 		`<th scope="row">土</th>`, `<td data-level="2">2</td>`, `<td data-level="1">1</td>`,
 		"外の人 1回の内訳", other.Name + " 3回の内訳", "<span>歌枠</span><b>1回</b>"} {
 		check(t, strings.Contains(text, want), "missing "+want)

@@ -1,7 +1,7 @@
 {{template "header" .}}
 <div class="mx-auto max-w-2xl">
 <h1>Discord通知</h1>
-<p class="mt-2 mb-6 text-muted-foreground">推しの配信が始まった時などに、Discordへメッセージが届きます。Discordは、スマホでもパソコンでも使える、無料の会話アプリです。</p>
+<p class="mt-2 mb-6 text-muted-foreground">推しの配信が始まった時などにDiscordへメッセージが届きます。Discordはスマホでもパソコンでも使える無料の会話アプリです。</p>
 {{template "messages" .}}
 {{if .Settings.Destinations}}
 <h2 class="mb-3 text-lg">送り先</h2>
@@ -10,7 +10,7 @@
   <div class="card-header"><h3 class="text-lg font-semibold wrap-anywhere">{{.Name}}</h3>{{if .Failed}}<span class="badge badge-destructive">使えません</span>{{else if .Off}}<span class="badge">オフ</span>{{else}}<span class="badge badge-success">オン</span>{{end}}</div>
   <div class="card-content">
     {{if .Failed}}
-    <p class="mb-4 text-destructive">Discordで削除されたため、通知を止めています。解除してから、新しいURLを登録してください。</p>
+    <p class="mb-4 text-destructive">Discordで削除されたため、通知を止めています。解除してから新しいURLを登録してください。</p>
     {{else}}
     <form id="save-{{.ID}}" method="post" action="/notifications/{{.ID}}">
       <fieldset>
@@ -34,7 +34,7 @@
   </div>
 </section>
 {{end}}
-<p class="hint mb-6">チェックをすべて外して保存すると、登録を残したまま止められます。メッセージは届くのにスマホが鳴らない時は、Discordの通知設定で、そのサーバーを「すべてのメッセージ」にします。</p>
+<p class="hint mb-6">チェックをすべて外して保存すると、登録を残したまま止められます。メッセージは届くのにスマホが鳴らない時は、Discordの通知設定でそのサーバーを「すべてのメッセージ」にします。</p>
 {{if .Settings.Full}}<p class="hint">送り先は5つまで登録できます。</p>
 {{else}}<details class="card card-content more"{{if .Message}} open{{end}}><summary>送り先を追加する</summary><div class="mt-5">{{template "discord-steps"}}</div></details>{{end}}
 {{else}}
@@ -43,11 +43,11 @@
   <div class="card-content">
     {{template "discord-sample"}}
     <ul class="sure mt-5">
-      <li>{{template "sure"}}<span>始まったら、<b>リンクからすぐ見に行けます</b></span></li>
+      <li>{{template "sure"}}<span>始まったら<b>リンクからすぐ見に行けます</b></span></li>
       <li>{{template "sure"}}<span><b>新しい枠や時刻の変更</b>にも気づけます</span></li>
-      <li>{{template "sure"}}<span><b>友だちと同じチャンネル</b>に届けて、一緒に待てます</span></li>
+      <li>{{template "sure"}}<span><b>友だちと同じチャンネル</b>に届けて一緒に待てます</span></li>
     </ul>
-    <p class="hint">15分ごとに調べるため、始まった時の知らせは15分ほど遅れることがあります。始まる前に知りたいだけなら、<a class="link underline" href="/help#remind">Googleカレンダーの通知</a>が手軽です。</p>
+    <p class="hint">15分ごとに調べるため、始まった時の知らせは15分ほど遅れることがあります。始まる前に知りたいだけなら<a class="link underline" href="/help#remind">Googleカレンダーの通知</a>が手軽です。</p>
   </div>
 </section>
 <section class="card mb-6">

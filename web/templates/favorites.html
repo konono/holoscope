@@ -1,6 +1,6 @@
 {{template "header" .}}
 <h1>推しを選ぶ</h1>
-<p class="mt-2 mb-6 max-w-2xl text-muted-foreground">保存すると、選んだ推しの配信がGoogleカレンダーに入ります。ほかのチャンネルでのコラボも、タイトルや概要欄に推しが載っていれば入ります。</p>
+<p class="mt-2 mb-6 max-w-2xl text-muted-foreground">保存すると、選んだ推しの配信がGoogleカレンダーに入ります。タイトルや概要欄に推しが載っていれば、ほかのチャンネルでのコラボも入ります。</p>
 <nav class="jump-bar" aria-label="期・ユニット"><ul class="jump">{{range .Groups}}<li><a href="#{{.ID}}">{{.Name}}</a></li>{{end}}</ul></nav>
 <form method="post" action="/oshi">
   <div class="filter mb-10 max-w-sm" hidden><label class="label" for="filter">名前やファンネームで探す</label><input class="input" type="search" id="filter" autocomplete="off"></div>
@@ -14,7 +14,7 @@
     </div>
   </fieldset>
   {{end}}
-  <p class="py-12 text-center text-muted-foreground" id="no-match" hidden>見つかりませんでした。ファンネームや、ひらがなでも探せます。</p>
+  <p class="py-12 text-center text-muted-foreground" id="no-match" hidden>見つかりませんでした。ファンネームやひらがなでも探せます。</p>
   <div class="sticky bottom-0 mt-6 flex items-center gap-3 border-t bg-background py-4">
     <button class="btn btn-primary">保存する</button><a class="btn btn-outline" href="/">やめる</a>
     <p class="ml-auto text-sm text-muted-foreground tabular-nums" id="count" role="status"></p>

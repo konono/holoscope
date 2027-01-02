@@ -44,7 +44,7 @@ YouTube API の利用枠 (1日10,000) を守るため、次のようにしてい
 
 カレンダーは `SYNC_THREADS` 人分 (初期値5、最大64) を同時に更新します。登録済みの予定を DB にキャッシュし、変更がある人だけ Google に接続します。キャッシュは1日に1回、手動の同期では毎回、Google から再取得します。
 
-大人数での所要時間は、偽の Google を相手に測れます。
+大人数での所要時間は偽の Google を相手に測れます。
 
 ```
 uv run python tests/load_web_runner.py --users 1000 --threads 5
@@ -70,7 +70,7 @@ mise run web-css    # 画面のスタイルを再ビルドする
 
 専用の Chrome のウィンドウが開き、その中だけで `holosco.pe` がローカルのアプリにつながります。Mac の設定や、ふだんの Chrome には影響しません。データは `mise run web` と同じものを使います。生成したファイルは `web/data/https/` にあり、不要になったらフォルダごと削除します。ほかに残るのは、最初のビルドで使った Rust のライブラリのキャッシュ (`~/.cargo`) だけです。
 
-HTTPS のプロキシには、[sptth](https://github.com/Jxck/sptth) に、リダイレクトをそのままブラウザーへ返す修正 (`web/https/redirect.patch`) を当てて使います。
+HTTPS のプロキシには、[sptth](https://github.com/Jxck/sptth) にリダイレクトをそのままブラウザーへ返す修正 (`web/https/redirect.patch`) を当てて使います。
 
 #### サーバーで動かす
 
@@ -94,7 +94,7 @@ holoscopectl setup                                              # ~/.config/holo
 holoscopectl deploy                                             # ビルドして起動する
 ```
 
-起動した後は、次のコマンドを使います。別のマシンからは `ssh <サーバー> holoscopectl status` のように実行できます。
+起動した後は次のコマンドを使います。別のマシンからは `ssh <サーバー> holoscopectl status` のように実行できます。
 
 ```
 holoscopectl status            # バージョン、動いているコンテナ、利用者の数を表示する
@@ -115,7 +115,7 @@ holoscopectl rollback <file>   # アプリのバージョンとデータを、�
 | ソースコード | `~/gitrepo/holoscope` | `git clone` で取得し、`upgrade` が更新する |
 | バックアップ (設定、データ、commit の番号) | `~/.local/share/holoscope/backups/` | `holoscopectl` が作る |
 
-`holoscope.env` には、次の値を書きます。すべての項目の説明は、ファイルの中にあります。
+`holoscope.env` には次の値を書きます。すべての項目の説明はファイルの中にあります。
 
 | 項目 | 入手先 |
 |---|---|
@@ -129,7 +129,7 @@ holoscopectl rollback <file>   # アプリのバージョンとデータを、�
 
 `upgrade`、`restore`、`rollback` は、先に今のデータをバックアップし、失敗したら元のバージョンとデータに自動で戻します。
 
-バックアップは、サーバーの `~/.local/share/holoscope/backups/` に保存します。サーバーの故障に備えて、定期的に別のマシンにも保存してください。
+バックアップはサーバーの `~/.local/share/holoscope/backups/` に保存します。サーバーの故障に備えて、定期的に別のマシンにも保存してください。
 
 ```
 ssh <サーバー> holoscopectl backup - > backup.tar.gz
@@ -137,7 +137,7 @@ ssh <サーバー> holoscopectl backup - > backup.tar.gz
 
 バックアップには **`ENCRYPTION_KEY` などの秘密情報と利用者の情報が含まれる**ので、他人に渡さず、不要になったら削除してください。自動では削除しません。退会した人の情報と、YouTube の数値 (規約により30日以内に削除が必要) も含まれるため、7日より前のものがあれば、バックアップの作成時に知らせます。
 
-別のサーバーに移行する時は、今のサーバーを停止して最後のバックアップを作り、新しいサーバーで復元します。新しいサーバーでは、先に上の手順を `loginctl enable-linger` まで済ませておきます。
+別のサーバーに移行する時は、今のサーバーを停止して最後のバックアップを作り、新しいサーバーで復元します。新しいサーバーでは先に上の手順を `loginctl enable-linger` まで済ませておきます。
 
 ```
 ssh <移行元> holoscopectl stop - > backup.tar.gz
@@ -175,7 +175,7 @@ ssh <移行先> holoscopectl restore --settings backup.tar.gz
 - **利用者:** 検索、今すぐ同期、利用の停止と再開、削除 (本人の Google カレンダーは残る)
 - **招待:** 再起動せずに、登録できる人を追加・取り消し
 
-`ALLOWED_EMAILS` は管理者がいれば空でかまいません。ここに書いた人は、画面からは取り消せません。
+`ALLOWED_EMAILS` は管理者がいれば空でかまいません。ここに書いた人は画面からは取り消せません。
 
 #### 配信の記録と数値
 

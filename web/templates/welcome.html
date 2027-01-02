@@ -2,9 +2,9 @@
 <div class="grid items-center gap-x-16 gap-y-12 py-4 lg:grid-cols-[1.1fr_1fr] lg:py-12">
   <div>
     <h1 class="text-3xl leading-tight sm:text-5xl sm:leading-tight">推しの配信予定を、<wbr>あなたの<wbr>カレンダーに。</h1>
-    <p class="mt-6 max-w-lg text-lg text-pretty text-muted-foreground">推しを選ぶだけで、配信とコラボの予定がGoogleカレンダーに自動で入ります。開始時刻が変わると、予定も自動で直ります。</p>
+    <p class="mt-6 max-w-lg text-lg text-pretty text-muted-foreground">推しを選ぶだけで、配信とコラボの予定がGoogleカレンダーに自動で入ります。開始時刻が変わると予定も自動で直ります。</p>
     <p class="mt-8"><a class="btn btn-outline btn-lg border-input" href="/login">{{template "icon-google"}}Googleでログイン</a></p>
-    <p class="hint mt-4 max-w-lg">{{if not .OpenToAll}}現在は、招待された方だけが利用できます。{{end}}ログインすると、<a class="link" href="/terms">利用規約</a>と<a class="link" href="/policy">プライバシーポリシー</a>に同意したものとします。</p>
+    <p class="hint mt-4 max-w-lg">{{if not .OpenToAll}}現在は招待された方だけが利用できます。{{end}}ログインすると、<a class="link" href="/terms">利用規約</a>と<a class="link" href="/policy">プライバシーポリシー</a>に同意したものとします。</p>
   </div>
   <figure>
     <div class="card overflow-hidden shadow-xl" aria-hidden="true">
@@ -22,42 +22,42 @@
 <section class="border-t py-10">
   <h2 class="text-xl">できること</h2>
   <dl class="mt-6 grid gap-x-10 gap-y-6 md:grid-cols-3">
-    <div><dt class="font-semibold">配信予定を、自動でカレンダーに</dt><dd class="mt-1 text-muted-foreground">ホロジュールを見に行かなくても、推しの予定がいつものGoogleカレンダーに並びます。</dd></div>
+    <div><dt class="font-semibold">配信予定を自動でカレンダーに</dt><dd class="mt-1 text-muted-foreground">ホロジュールを見に行かなくても、推しの予定がいつものGoogleカレンダーに並びます。</dd></div>
     <div><dt class="font-semibold">ほかのチャンネルでのコラボも</dt><dd class="mt-1 text-muted-foreground">配信のタイトルや概要欄に推しが載っていれば、コラボ配信も予定に入ります。</dd></div>
-    <div><dt class="font-semibold">始まる前や、始まった時に通知</dt><dd class="mt-1 text-muted-foreground">Googleカレンダーの通知か、Discordのメッセージで受け取れます。</dd></div>
+    <div><dt class="font-semibold">始まる前や始まった時に通知</dt><dd class="mt-1 text-muted-foreground">Googleカレンダーの通知か、Discordのメッセージで受け取れます。</dd></div>
   </dl>
-  <p class="mt-6"><a class="link" href="/help">したいことから、使い方を見る</a></p>
+  <p class="mt-6"><a class="link" href="/help">したいことから使い方を見る</a></p>
 </section>
 <section class="border-t py-10">
   <h2 class="text-xl">使い始めるまで</h2>
   <ol class="mt-6 grid gap-x-10 gap-y-6 md:grid-cols-3">
-    <li class="flex gap-4"><span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary font-semibold text-primary-foreground" aria-hidden="true">1</span><div><h3 class="font-semibold">Googleでログイン</h3><p class="mt-1 text-muted-foreground">配信予定を入れる専用のカレンダーが、自動で作られます。</p></div></li>
+    <li class="flex gap-4"><span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary font-semibold text-primary-foreground" aria-hidden="true">1</span><div><h3 class="font-semibold">Googleでログイン</h3><p class="mt-1 text-muted-foreground">配信予定を入れる専用のカレンダーが自動で作られます。</p></div></li>
     <li class="flex gap-4"><span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary font-semibold text-primary-foreground" aria-hidden="true">2</span><div><h3 class="font-semibold">推しを選ぶ</h3><p class="mt-1 text-muted-foreground">何人でも選べて、あとからいつでも変えられます。</p></div></li>
-    <li class="flex gap-4"><span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary font-semibold text-primary-foreground" aria-hidden="true">3</span><div><h3 class="font-semibold">あとは待つだけ</h3><p class="mt-1 text-muted-foreground">15分ごとに予定を更新します。希望すれば、Discordにもお知らせします。</p></div></li>
+    <li class="flex gap-4"><span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary font-semibold text-primary-foreground" aria-hidden="true">3</span><div><h3 class="font-semibold">あとは待つだけ</h3><p class="mt-1 text-muted-foreground">15分ごとに予定を更新します。希望すればDiscordにもお知らせします。</p></div></li>
   </ol>
 </section>
 <section class="border-t py-10">
   <h2 class="text-xl">いつものカレンダーには触れません</h2>
-  <p class="mt-3 max-w-2xl text-muted-foreground">ログインの時にGoogleへお願いする許可は、下の2つだけです。それ以外の操作は、このサービスが試みても<strong class="font-semibold text-foreground">Googleの側で断られます</strong>。</p>
+  <p class="mt-3 max-w-2xl text-muted-foreground">ログインの時にお願いする許可は下の2つだけです。それ以外の操作は、このサービスが試みても<strong class="font-semibold text-foreground">Googleの側で断られます</strong>。</p>
   <div class="mt-6 grid gap-4 md:grid-cols-2">
     <div class="card p-6">
       <h3 class="font-semibold">許可してもらうこと</h3>
       <ul class="mt-4 space-y-4">
         <li class="flex gap-3"><span class="mt-0.5 size-5 shrink-0 text-success">{{template "icon-check"}}</span><div><b class="font-semibold">あなたのメールアドレスの確認</b><p class="text-sm text-muted-foreground">ログインした方を見分けるために使います。</p></div></li>
-        <li class="flex gap-3"><span class="mt-0.5 size-5 shrink-0 text-success">{{template "icon-check"}}</span><div><b class="font-semibold">専用カレンダーの作成と、その中の予定の管理</b><p class="text-sm text-muted-foreground">「ホロライブ配信予定」を新しく作り、その中だけで予定を追加、変更、削除します。</p></div></li>
+        <li class="flex gap-3"><span class="mt-0.5 size-5 shrink-0 text-success">{{template "icon-check"}}</span><div><b class="font-semibold">専用カレンダーの作成とその中の予定の管理</b><p class="text-sm text-muted-foreground">「ホロライブ配信予定」を新しく作り、その中だけで予定を追加、変更、削除します。</p></div></li>
       </ul>
     </div>
     <div class="card p-6">
       <h3 class="font-semibold">できないこと</h3>
       <ul class="mt-4 space-y-4">
-        <li class="flex gap-3"><span class="mt-0.5 size-5 shrink-0 text-destructive">{{template "icon-cross"}}</span><div><b class="font-semibold">いつものカレンダーや予定を見る、変える、消す</b><p class="text-sm text-muted-foreground">仕事や家族の予定は、件名も時刻も見えません。</p></div></li>
-        <li class="flex gap-3"><span class="mt-0.5 size-5 shrink-0 text-destructive">{{template "icon-cross"}}</span><div><b class="font-semibold">Gmail、連絡先、写真、ドライブを見る</b><p class="text-sm text-muted-foreground">これらの許可は、お願いしていません。</p></div></li>
-        <li class="flex gap-3"><span class="mt-0.5 size-5 shrink-0 text-destructive">{{template "icon-cross"}}</span><div><b class="font-semibold">Googleのパスワードを知る</b><p class="text-sm text-muted-foreground">パスワードは、Googleのログイン画面だけで入力します。</p></div></li>
+        <li class="flex gap-3"><span class="mt-0.5 size-5 shrink-0 text-destructive">{{template "icon-cross"}}</span><div><b class="font-semibold">いつものカレンダーや予定を見る、変える、消す</b><p class="text-sm text-muted-foreground">仕事や家族の予定は件名も時刻も見えません。</p></div></li>
+        <li class="flex gap-3"><span class="mt-0.5 size-5 shrink-0 text-destructive">{{template "icon-cross"}}</span><div><b class="font-semibold">Gmail、連絡先、写真、ドライブを見る</b><p class="text-sm text-muted-foreground">これらの許可はお願いしていません。</p></div></li>
+        <li class="flex gap-3"><span class="mt-0.5 size-5 shrink-0 text-destructive">{{template "icon-cross"}}</span><div><b class="font-semibold">Googleのパスワードを知る</b><p class="text-sm text-muted-foreground">パスワードはGoogleのログイン画面だけで入力します。</p></div></li>
       </ul>
     </div>
   </div>
   <h3 class="mt-8 font-semibold">やめたくなったら</h3>
-  <p class="mt-2 max-w-2xl text-muted-foreground">退会すると、Googleとの連携を解除し、保存した情報をすぐに削除します（復旧用のバックアップにはしばらく残ります。期間は<a class="link" href="/policy">プライバシーポリシー</a>にあります）。連携は<a class="link" href="https://support.google.com/accounts/answer/13533235?hl=ja" target="_blank" rel="noreferrer">Googleアカウントの設定</a>からも、いつでも解除できます。</p>
+  <p class="mt-2 max-w-2xl text-muted-foreground">退会すると、Googleとの連携を解除し、保存した情報をすぐに削除します。復旧用のバックアップにはしばらく残り、期間は<a class="link" href="/policy">プライバシーポリシー</a>にあります。連携は<a class="link" href="https://support.google.com/accounts/answer/13533235?hl=ja" target="_blank" rel="noreferrer">Googleアカウントの設定</a>からもいつでも解除できます。</p>
   <p class="mt-4 max-w-2xl text-sm text-muted-foreground">詳しい方へ: 使う権限は <code>openid</code>、<code>email</code>、<code class="break-all">calendar.app.created</code> です。<a class="link" href="/policy">プライバシーポリシー</a>もご覧ください。</p>
 </section>
 {{template "footer" .}}

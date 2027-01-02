@@ -267,7 +267,7 @@ func TestLoginCreatesOneCalendar(t *testing.T) {
 	resp, _ = b.do("GET", b.authorize(resp.Header.Get("Location")), nil)
 	check(t, resp.StatusCode == 303 && resp.Header.Get("Location") == "/", "login should lead to the home page")
 	_, body := b.do("GET", "/", nil)
-	check(t, strings.Contains(body, "Friend@example.com") && strings.Contains(body, "推しを選ぶと、すぐに"), "home page: "+body)
+	check(t, strings.Contains(body, "Friend@example.com") && strings.Contains(body, "選ぶとすぐに"), "home page: "+body)
 
 	b.login()
 	a.browser().login()

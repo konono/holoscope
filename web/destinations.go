@@ -170,10 +170,10 @@ func (s *Server) addDestination(c *echo.Context) error {
 	err = s.store.AddDestination(c.Request().Context(), c.Get("user").(*User), destinationName(c), webhook)
 	switch {
 	case errors.Is(err, errKnownDestination):
-		return s.renderNotifications(c, http.StatusConflict, "このURLは、もう登録されています。")
+		return s.renderNotifications(c, http.StatusConflict, "このURLはもう登録されています。")
 	case errors.Is(err, errTooManyDestinations):
 		return s.renderNotifications(c, http.StatusConflict,
-			fmt.Sprintf("送り先は%dつまでです。使っていない送り先を解除してから、登録してください。", maxDestinations))
+			fmt.Sprintf("送り先は%dつまでです。使っていない送り先を解除してから登録してください。", maxDestinations))
 	case err != nil:
 		return err
 	}
@@ -195,7 +195,7 @@ func destination(c *echo.Context) (int64, error) {
 }
 
 func (s *Server) destinationGone(c *echo.Context) error {
-	return s.renderNotifications(c, http.StatusNotFound, "この送り先は、もう登録されていません。")
+	return s.renderNotifications(c, http.StatusNotFound, "この送り先はもう登録されていません。")
 }
 
 func (s *Server) saveDestination(c *echo.Context) error {
@@ -247,7 +247,7 @@ func (s *Server) testDestination(c *echo.Context) error {
 	err = sendDiscord(ctx, s.discord, webhook, "【テスト】holoscopeからの通知はこのチャンネルに届きます。")
 	if errors.Is(err, errWebhookGone) {
 		return s.renderNotifications(c, http.StatusBadGateway,
-			"この送り先は、Discordで削除されているようです。Discordで作り直し、新しいURLを登録してください。")
+			"この送り先はDiscordで削除されているようです。Discordで作り直して新しいURLを登録してください。")
 	}
 	if err != nil {
 		slog.Warn("could not send a test message", "user", u.ID, "error", err)
