@@ -92,6 +92,7 @@ func TestPastStreamsSinceYesterday(t *testing.T) {
 	_, body := b.do("GET", "/", nil)
 	at := func(text string) int { return strings.Index(body, text) }
 	check(t, at("T-old") < 0 && at("T-next") > 0 && at("T-next") < at("最近の配信") && at("最近の配信") < at("昨日 ") && at("昨日 ") < at("T-late") && at("T-late") < at("T-early"), body)
+	check(t, at("T-early") < at("<h2>推し</h2>"), "on phones, recent streams should come before the favorites")
 	check(t, at("T-hasty") < 0 && at("T-late") < at("T-delayed") && at("T-delayed") < at("T-early") && strings.Contains(body, ">00:05<"), body)
 }
 

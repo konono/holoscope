@@ -41,6 +41,13 @@
   <p class="card-content py-12 text-center text-muted-foreground">これから推しの配信予定を調べます。</p>
   {{end}}
 </section>
+{{if and .Sync.Past .Settings.Favorites (not .Reconnect)}}
+<section class="card">
+  <div class="card-header"><div><h2>最近の配信</h2><p class="hint">昨日と今日の配信です。始まらなかったものも含みます。アーカイブがあれば今からでも見られます。</p></div></div>
+  {{template "streams" .Sync.Past}}
+  {{template "more-streams" .Sync.Past}}
+</section>
+{{end}}
 <div class="home-side">
   {{if .Settings.Favorites}}
   <section class="card card-content">
@@ -73,13 +80,6 @@
     <a class="link text-sm" href="/notifications">通知を設定</a>
   </section>
 </div>
-{{if and .Sync.Past .Settings.Favorites (not .Reconnect)}}
-<section class="card">
-  <div class="card-header"><div><h2>最近の配信</h2><p class="hint">昨日と今日の配信です。始まらなかったものも含みます。アーカイブがあれば今からでも見られます。</p></div></div>
-  {{template "streams" .Sync.Past}}
-  {{template "more-streams" .Sync.Past}}
-</section>
-{{end}}
 {{if .Settings.Favorites}}
 <section class="card overflow-hidden">
   <div class="card-header"><h2>したいことから選ぶ</h2></div>
