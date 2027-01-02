@@ -20,15 +20,19 @@ import (
 
 // setup は、今ある設定を変えない
 func (c *ctl) setup(ctx context.Context) error {
-	if err := c.checkRepo(ctx); err != nil {
-		return err
-	}
 	path := c.setting(appEnv)
 	if exists(path) {
 		c.say("The settings file already exists: %s", path)
 		return nil
 	}
-	example, err := os.ReadFile(filepath.Join(c.repo, "deploy_scripts", "web", "holoscope.env.example"))
+	version, err := c.currentOrLatest(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.prepare(ctx, version); err != nil {
+		return err
+	}
+	example, err := os.ReadFile(filepath.Join(c.deployFiles(), "holoscope.env.example"))
 	if err != nil {
 		return err
 	}
@@ -46,7 +50,7 @@ func (c *ctl) setup(ctx context.Context) error {
 }
 
 func (c *ctl) deploy(ctx context.Context) error {
-	if err := c.ready(ctx); err != nil {
+	if err := c.ready(); err != nil {
 		return err
 	}
 	if !exists(c.setting(appEnv)) {
@@ -58,28 +62,26 @@ func (c *ctl) deploy(ctx context.Context) error {
 	if err := c.closeTunnel(ctx); err != nil {
 		return err
 	}
-	commit, err := c.git(ctx, "rev-parse", "HEAD")
+	version, err := c.currentOrLatest(ctx)
 	if err != nil {
 		return err
 	}
-	if err := c.build(ctx); err != nil {
+	if err := c.prepare(ctx, version); err != nil {
 		return err
 	}
-	if err := c.replace(ctx, commit, nil); err != nil {
+	if err := c.replace(ctx, nil); err != nil {
 		return err
 	}
-	return c.sayVersion(ctx, "Started")
+	c.say("Started holoscope %s", version)
+	return nil
 }
 
 var digest = regexp.MustCompile(`(@sha256:[0-9a-f]{12})[0-9a-f]+`)
 
 func (s *server) status(ctx context.Context, out io.Writer) error {
-	version := "not installed"
-	if exists(s.repo) {
-		var err error
-		if version, err = s.git(ctx, "log", "-1", "--format=%h %s"); err != nil {
-			return err
-		}
+	version, err := s.appVersion(ctx)
+	if err != nil {
+		return err
 	}
 	list, err := s.output(ctx, "podman", "ps", "--filter", "name=^holoscope", "--format", "{{.Names}}|{{.Status}}|{{.Image}}")
 	if err != nil {
@@ -181,58 +183,61 @@ func (s *server) statsDays() int {
 }
 
 func (c *ctl) upgrade(ctx context.Context) error {
-	if err := c.ready(ctx); err != nil {
+	if err := c.ready(); err != nil {
 		return err
 	}
 	if err := c.closeTunnel(ctx); err != nil {
 		return err
 	}
-	if _, err := c.git(ctx, "fetch", "-q", "origin", "main"); err != nil {
-		return err
-	}
-	old, err := c.git(ctx, "rev-parse", "HEAD")
+	latest, err := c.latest(ctx)
 	if err != nil {
 		return err
 	}
-	// 確認したバージョンと、実際に適用するバージョンを同じにする
-	target, err := c.git(ctx, "rev-parse", "origin/main")
+	if err := c.upgradeApp(ctx, latest); err != nil {
+		return err
+	}
+	if err := c.selfUpdate(ctx, latest); err != nil {
+		return fmt.Errorf("the app is up to date, but holoscopectl could not be updated: %w", err)
+	}
+	return nil
+}
+
+func (c *ctl) upgradeApp(ctx context.Context, latest release) error {
+	if c.imageID(ctx, "current") == "" {
+		return errors.New("holoscope is not installed; run \"holoscopectl deploy\" first")
+	}
+	old, err := c.appVersion(ctx)
 	if err != nil {
 		return err
 	}
-	if old == target {
-		c.say("The app is already up to date.")
+	if !newer(latest.version(), old) {
+		c.say("holoscope %s is already the latest version.", old)
 		return nil
 	}
-	if !c.isAncestor(ctx, old, target) {
-		return errors.New("main on this server has commits that are not on GitHub")
-	}
-	changes, err := c.git(ctx, "log", "--format=%h %s", "--first-parent", old+".."+target)
-	if err != nil {
-		return err
-	}
-	c.say("Changes to apply:\n%s", changes)
-	if err := c.confirm(ctx, "This upgrades holoscope. It will be down for less than a minute. Continue?"); err != nil {
+	c.say("Upgrading holoscope: %s -> %s\nChanges: %s", old, latest.version(), latest.Page)
+	if err := c.confirm(ctx, "holoscope will be down for less than a minute. Continue?"); err != nil {
 		return err
 	}
 	saved, err := c.backupFirst(ctx)
 	if err != nil {
 		return err
 	}
-	if err := c.checkoutAndBuild(ctx, old, target); err != nil {
+	if err := c.prepareRelease(ctx, latest.version()); err != nil {
 		return err
 	}
-	if err := c.replace(ctx, old, nil); err != nil {
+	if err := c.replace(ctx, nil); err != nil {
 		return err
 	}
-	err = c.sayVersion(ctx, "Upgraded")
-	if saved != "" {
+	c.say("Upgraded holoscope to %s", latest.version())
+	// リリースを始める前のバージョンは、もうダウンロードできない
+	if _, err := parseVersion(old); err == nil && saved != "" {
 		c.say("If you find a problem later, this goes back to the previous version and data. Data added after the upgrade will be lost.\n  holoscopectl rollback %s", saved)
 	}
-	return err
+	return nil
 }
 
 func (c *ctl) restore(ctx context.Context, path string, withSettings bool) error {
-	return c.goBack(ctx, path, "the data", func(in contents, old string) error {
+	return c.goBack(ctx, path, "the data", func(in contents) error {
 		if !withSettings {
 			if !exists(c.setting(appEnv)) {
 				return errors.New("this server has no settings; add --settings")
@@ -242,7 +247,7 @@ func (c *ctl) restore(ctx context.Context, path string, withSettings bool) error
 			}
 		}
 		return nil
-	}, func(in contents, _ string) error { return c.build(ctx) }, func(in contents) error {
+	}, func(_ contents, current string) error { return c.prepare(ctx, current) }, func(in contents) error {
 		if !withSettings {
 			return nil
 		}
@@ -251,32 +256,33 @@ func (c *ctl) restore(ctx context.Context, path string, withSettings bool) error
 }
 
 func (c *ctl) rollback(ctx context.Context, path string) error {
-	return c.goBack(ctx, path, "the version and the data", func(in contents, old string) error {
+	return c.goBack(ctx, path, "the version and the data", func(in contents) error {
+		if _, err := parseVersion(in.version); err != nil {
+			return errors.New("cannot roll back: the backup was made before holoscope had releases; use \"holoscopectl restore\" to restore only the data")
+		}
 		if !exists(c.setting(appEnv)) || readSetting(c.setting(appEnv), "ENCRYPTION_KEY") != readSetting(in.path(appEnv), "ENCRYPTION_KEY") {
 			return errors.New("cannot roll back: ENCRYPTION_KEY differs from the backup")
 		}
 		return nil
-	}, func(in contents, old string) error { return c.checkoutAndBuild(ctx, old, in.commit) }, nil)
+	}, func(in contents, _ string) error { return c.prepareRelease(ctx, in.version) }, nil)
 }
 
-// goBack は、バックアップのデータに戻す。check は何かを変える前に、prepare は止める前に、change は止めた後に呼ぶ
-func (c *ctl) goBack(ctx context.Context, path, what string, check func(contents, string) error,
+// goBack は、バックアップのデータに戻す。check は何かを変える前に、prepare は止める前に、change は止めた後に呼ぶ。
+// prepare には、今のバージョンも渡す
+func (c *ctl) goBack(ctx context.Context, path, what string, check func(contents) error,
 	prepare func(contents, string) error, change func(contents) error) error {
 	in, err := c.open(ctx, path)
 	if err != nil {
 		return err
 	}
-	if err := c.checkRepo(ctx); err != nil {
-		return err
-	}
-	old, err := c.git(ctx, "rev-parse", "HEAD")
+	current, err := c.currentOrLatest(ctx)
 	if err != nil {
 		return err
 	}
-	if !c.isAncestor(ctx, in.commit, old) {
+	if newer(in.version, current) {
 		return errors.New("the backup was made by a newer version; run \"holoscopectl upgrade\" first")
 	}
-	if err := check(in, old); err != nil {
+	if err := check(in); err != nil {
 		return err
 	}
 	if err := c.status(ctx, c.log); err != nil {
@@ -288,10 +294,10 @@ func (c *ctl) goBack(ctx context.Context, path, what string, check func(contents
 	if _, err := c.backupFirst(ctx); err != nil {
 		return err
 	}
-	if err := prepare(in, old); err != nil {
+	if err := prepare(in, current); err != nil {
 		return err
 	}
-	if err := c.replace(ctx, old, func() error {
+	if err := c.replace(ctx, func() error {
 		if change != nil {
 			if err := change(in); err != nil {
 				return err
@@ -304,7 +310,9 @@ func (c *ctl) goBack(ctx context.Context, path, what string, check func(contents
 	if err := os.Remove(c.setting(stoppedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return c.sayVersion(ctx, "Restored the data and started")
+	version, err := c.appVersion(ctx)
+	c.say("Restored the data and started holoscope %s", version)
+	return err
 }
 
 // stop は、移行のために止める。バックアップには、期限が近い数値も含めてすべてを入れる

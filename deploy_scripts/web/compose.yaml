@@ -1,12 +1,11 @@
 # 使い方: holoscope.env.example を holoscope.env にコピーして書き込み、このフォルダで
-#   docker compose up -d --build                    (localhost:8080 だけで待ち受ける)
-#   docker compose --profile tunnel up -d --build   (Cloudflare Tunnel で公開する)
+#   docker compose up -d                    (localhost:8080 だけで待ち受ける)
+#   docker compose --profile tunnel up -d   (Cloudflare Tunnel で公開する)
 name: holoscope
 
 services:
   holoscope:
-    build: ../..
-    image: localhost/holoscope:current
+    image: ghcr.io/konono/holoscope:0.1.0 # x-release-please-version
     env_file: holoscope.env
     ports:
       - "127.0.0.1:${PORT:-8080}:8080"

@@ -19,14 +19,16 @@ const (
 	// これより古いバックアップがあれば知らせる
 	backupAge = 7 * 24 * time.Hour
 
-	dbFile     = "holoscope.db"
+	dbFile      = "holoscope.db"
+	versionFile = "version"
+	// リリースを始める前のバックアップには、versionFile の代わりにこれが入っている
 	commitFile = "commit"
 )
 
 // contents は、展開したバックアップの内容
 type contents struct {
-	dir    string
-	commit string // バックアップを作った時のバージョン
+	dir     string
+	version string // バックアップを作った時のアプリのバージョン
 }
 
 func (c contents) path(name string) string { return filepath.Join(c.dir, name) }
@@ -44,11 +46,11 @@ func (s *server) archive(ctx context.Context, db string, days int, out io.Writer
 	if err := s.copySettings(s.settings, dir); err != nil {
 		return err
 	}
-	commit, err := s.git(ctx, "rev-parse", "HEAD")
+	version, err := s.appVersion(ctx)
 	if err != nil {
 		return err
 	}
-	if err := writeFile(filepath.Join(dir, commitFile), []byte(commit+"\n")); err != nil {
+	if err := writeFile(filepath.Join(dir, versionFile), []byte(version+"\n")); err != nil {
 		return err
 	}
 	packed := gzip.NewWriter(out)
@@ -125,7 +127,7 @@ func (s *server) open(ctx context.Context, path string) (contents, error) {
 		}
 		// 知っている名前のものだけを取り出す
 		switch name := filepath.Clean(header.Name); name {
-		case dbFile, appEnv, tunnelEnv, commitFile:
+		case dbFile, appEnv, tunnelEnv, versionFile, commitFile:
 			if header.Typeflag != tar.TypeReg {
 				return broken(fmt.Errorf("%s is not a regular file", name))
 			}
@@ -143,9 +145,12 @@ func (s *server) open(ctx context.Context, path string) (contents, error) {
 	if _, err := io.Copy(io.Discard, plain); err != nil {
 		return broken(err)
 	}
-	commit, _ := os.ReadFile(filepath.Join(dir, commitFile))
+	version, err := os.ReadFile(filepath.Join(dir, versionFile))
+	if err != nil {
+		version, _ = os.ReadFile(filepath.Join(dir, commitFile))
+	}
 	env, _ := os.ReadFile(filepath.Join(dir, appEnv))
-	if len(bytes.TrimSpace(commit)) == 0 || len(env) == 0 || !exists(filepath.Join(dir, dbFile)) {
+	if len(bytes.TrimSpace(version)) == 0 || len(env) == 0 || !exists(filepath.Join(dir, dbFile)) {
 		return contents{}, errors.New("the backup is missing required files")
 	}
 	db, err := openDatabase(filepath.Join(dir, dbFile))
@@ -155,7 +160,7 @@ func (s *server) open(ctx context.Context, path string) (contents, error) {
 	if err := errors.Join(checkDatabase(ctx, db), db.Close()); err != nil {
 		return broken(err)
 	}
-	return contents{dir: dir, commit: strings.TrimSpace(string(commit))}, nil
+	return contents{dir: dir, version: strings.TrimSpace(string(version))}, nil
 }
 
 // reportOld は、古いバックアップがあれば知らせる。あとで必要になるかもしれないので、自動では消さない

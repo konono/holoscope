@@ -27,39 +27,36 @@ const (
 	maxDownload = 200 << 20
 )
 
-var errNotFound = errors.New("404 Not Found")
+// release は、GitHub Releases の1つのリリース。アプリのイメージと holoscopectl は同じバージョンになる
+type release struct {
+	Tag    string `json:"tag_name"`
+	Page   string `json:"html_url"`
+	Assets []struct {
+		Name string `json:"name"`
+		URL  string `json:"browser_download_url"`
+	} `json:"assets"`
+}
 
-// selfUpdate は、このプログラムを GitHub Releases の最新のものに置き換える。アプリには触れない
-func (s *server) selfUpdate(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	body, err := download(ctx, s.release)
-	if errors.Is(err, errNotFound) {
-		s.say("holoscopectl has no release yet, so it was not changed.")
-		return nil
+func (r release) version() string { return strings.TrimPrefix(r.Tag, "v") }
+
+func (s *server) latest(ctx context.Context) (release, error) {
+	var latest release
+	body, err := download(ctx, s.releases)
+	if err == nil {
+		err = json.Unmarshal(body, &latest)
+	}
+	if err == nil {
+		_, err = parseVersion(latest.Tag)
 	}
 	if err != nil {
-		return fmt.Errorf("could not check the latest holoscopectl: %w", err)
+		return release{}, fmt.Errorf("could not check the latest release: %w", err)
 	}
-	var latest struct {
-		Tag    string `json:"tag_name"`
-		Assets []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	if err := json.Unmarshal(body, &latest); err != nil {
-		return fmt.Errorf("could not check the latest holoscopectl: %w", err)
-	}
-	next, err := parseVersion(latest.Tag)
-	if err != nil {
-		return err
-	}
-	current, err := parseVersion(s.version)
-	if err != nil {
-		return err
-	}
-	if slices.Compare(next, current) <= 0 {
+	return latest, nil
+}
+
+// selfUpdate は、このプログラムを latest のものに置き換える。アプリには触れない
+func (s *server) selfUpdate(ctx context.Context, latest release) error {
+	if !newer(latest.version(), s.version) {
 		s.say("holoscopectl %s is already the latest version.", s.version)
 		return nil
 	}
@@ -89,10 +86,10 @@ func (s *server) selfUpdate(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	if err := s.replaceSelf(ctx, program, strings.TrimPrefix(latest.Tag, "v")); err != nil {
+	if err := s.replaceSelf(ctx, program, latest.version()); err != nil {
 		return err
 	}
-	s.say("Updated holoscopectl: %s -> %s", s.version, strings.TrimPrefix(latest.Tag, "v"))
+	s.say("Updated holoscopectl: %s -> %s", s.version, latest.version())
 	return nil
 }
 
@@ -101,14 +98,12 @@ func download(ctx context.Context, url string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	client := http.Client{Timeout: 5 * time.Minute}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("%s: %w", url, errNotFound)
-	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s: %s", url, res.Status)
 	}
@@ -151,6 +146,16 @@ func parseVersion(text string) ([]int, error) {
 		version = append(version, n)
 	}
 	return version, nil
+}
+
+// newer は、a が b より新しいリリースかを返す。リリースではないバージョンは、どのリリースよりも古いとみなす
+func newer(a, b string) bool {
+	next, err := parseVersion(a)
+	if err != nil {
+		return false
+	}
+	current, err := parseVersion(b)
+	return err != nil || slices.Compare(next, current) > 0
 }
 
 func (s *server) replaceSelf(ctx context.Context, program []byte, version string) error {
