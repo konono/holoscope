@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -212,7 +213,7 @@ func TestBackupAndRestore(t *testing.T) {
 	h.must("backup")
 	saved := h.saved()
 	// 古いバックアップは知らせるだけで、消さない
-	if len(saved) != 2 || saved[0] != old || !strings.Contains(h.log.String(), "7日より前のバックアップが 1 個") {
+	if len(saved) != 2 || saved[0] != old || !strings.Contains(h.log.String(), "Backups older than 7 days: 1") {
 		t.Fatalf("backups = %v\n%s", saved, h.log.String())
 	}
 	if info, _ := os.Stat(saved[1]); info.Mode().Perm() != 0o600 {
@@ -238,7 +239,7 @@ func TestBackupAndRestore(t *testing.T) {
 	write(t, sent, h.out.String())
 	// どちらのマシンに保存したかが分かる
 	host, _ := os.Hostname()
-	for _, want := range []string{"サーバー (" + host + ")", fmt.Sprintf("標準出力にも書き出しました (%d バイト)", h.out.Len())} {
+	for _, want := range []string{"on this server (" + host + ")", fmt.Sprintf("to standard output (%d bytes)", h.out.Len())} {
 		if !strings.Contains(h.log.String(), want) {
 			t.Errorf("%q is not in %s", want, h.log.String())
 		}
@@ -251,8 +252,31 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Errorf("backups = %v", h.saved())
 	}
 	h.must("status")
-	if got := h.out.String(); !strings.Contains(got, "利用者 1 人、配信の記録 0 件 (DB のスキーマバージョン 16)") || !strings.Contains(got, "first") {
+	if got := h.out.String(); !strings.Contains(got, "users: 1, stream records: 0, DB schema version: 16") || !strings.Contains(got, "first") {
 		t.Errorf("status = %s", got)
+	}
+}
+
+// 管理しているコンテナを、どちらも表示する
+func TestStatusShowsTheContainers(t *testing.T) {
+	h := newGitHub(t).server("a", "subaru")
+	expect := func(wants ...string) {
+		t.Helper()
+		h.must("status")
+		for _, want := range wants {
+			if !regexp.MustCompile("(?m)^" + want + "$").MatchString(h.out.String()) {
+				t.Errorf("no %q in\n%s", want, h.out.String())
+			}
+		}
+	}
+	app, tunnel := `  holoscope +Up +localhost/holoscope:current`, `  holoscope-tunnel +Up +docker.io/cloudflare/cloudflared@sha256:0123456789ab`
+	expect("State: +running", app, tunnel)
+	remove(t, h.file("active", tunnelService))
+	expect("State: +running, but the tunnel is down", app)
+	remove(t, h.file("active", appService))
+	expect("State: +not running")
+	if strings.Contains(h.out.String(), "Containers") {
+		t.Error(h.out.String())
 	}
 }
 
@@ -267,7 +291,7 @@ func TestBackupSurvivesALostConnection(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			h := newGitHub(t).server("a", "subaru")
 			h.ctl.out = brokenPipe{}
-			h.fails("サーバーの中には保存しています", command, "-")
+			h.fails("saved on this server", command, "-")
 			if len(h.saved()) != 1 {
 				t.Fatalf("backups = %v", h.saved())
 			}
@@ -357,7 +381,7 @@ func TestRestoreChecksTheBackupFirst(t *testing.T) {
 	body, _ := os.ReadFile(saved)
 	broken := filepath.Join(t.TempDir(), "broken.tar.gz")
 	write(t, broken, string(body[:len(body)/2]))
-	b.fails("バックアップを読めません", "restore", "--settings", broken)
+	b.fails("cannot read the backup", "restore", "--settings", broken)
 	b.expect(want)
 	if len(b.saved()) != 0 {
 		t.Error("saved a backup for a broken one")
@@ -369,7 +393,7 @@ func TestRestoreChecksTheBackupFirst(t *testing.T) {
 	a.must("upgrade")
 	a.must("backup")
 	files := a.saved()
-	b.fails("先に upgrade", "restore", files[len(files)-1])
+	b.fails("newer version", "restore", files[len(files)-1])
 }
 
 func TestUpgrade(t *testing.T) {
@@ -379,12 +403,12 @@ func TestUpgrade(t *testing.T) {
 	write(t, filepath.Join(h.units, "holoscope-collect.container"), "")
 	write(t, h.file("active", "holoscope-collect.service"), "")
 	h.must("upgrade")
-	if !strings.Contains(h.log.String(), "最新") || len(h.saved()) != 0 {
+	if !strings.Contains(h.log.String(), "up to date") || len(h.saved()) != 0 {
 		t.Errorf("log = %s", h.log.String())
 	}
 	g.commit("second")
 	h.yes = false
-	h.fails("中止しました", "upgrade")
+	h.fails("cancelled", "upgrade")
 	h.in = strings.NewReader("y\n")
 	h.must("upgrade")
 	h.expect("holoscope holoscope-collect holoscope-tunnel / second / second / a / subaru")
@@ -433,7 +457,7 @@ func TestInterruptedUpgradeGoesBack(t *testing.T) {
 		}
 		cancel()
 	}()
-	if err := h.ctl.run(ctx, []string{"upgrade"}); err == nil || !strings.Contains(err.Error(), "元のバージョンとデータに戻しました") {
+	if err := h.ctl.run(ctx, []string{"upgrade"}); err == nil || !strings.Contains(err.Error(), "Went back to the previous version and data") {
 		t.Errorf("err = %v", err)
 	}
 	h.expect(want)
@@ -474,7 +498,7 @@ func TestRollback(t *testing.T) {
 	h.expect(after)
 	remove(t, broken)
 	write(t, h.file("crash-once"), "")
-	h.fails("元のバージョンとデータに戻しました", "rollback", saved)
+	h.fails("Went back to the previous version and data", "rollback", saved)
 	h.expect(after)
 	if got := h.sql("SELECT count(*) FROM pragma_table_info('users')"); got != "2" {
 		t.Errorf("columns = %s", got)
@@ -509,15 +533,15 @@ func TestMoveToAnotherServer(t *testing.T) {
 	stopped := a.state()
 	a.fails("start", "deploy")
 	a.fails("start", "upgrade")
-	a.fails("動いていません", "stop")
+	a.fails("is not running", "stop")
 	a.expect(stopped)
 	a.must("status")
-	if !strings.Contains(a.out.String(), "停止中") {
+	if !strings.Contains(a.out.String(), "stopped (run") {
 		t.Errorf("status = %s", a.out.String())
 	}
 	a.must("start")
 	a.expect(both + " / first / first / a / subaru")
-	a.fails("stop で止めた", "start")
+	a.fails("was not stopped", "start")
 
 	// 停止したサーバーに、移行先から戻せる
 	a.must("stop")
@@ -525,14 +549,14 @@ func TestMoveToAnotherServer(t *testing.T) {
 	b.must("stop")
 	a.must("restore", "--settings", b.saved()[len(b.saved())-1])
 	a.expect(both + " / first / first / a / korone")
-	a.fails("stop で止めた", "start")
+	a.fails("was not stopped", "start")
 }
 
 func TestFailedStopStartsAgain(t *testing.T) {
 	h := newGitHub(t).server("a", "subaru")
 	want := h.state()
 	write(t, h.backups, "not a directory") // バックアップを保存できない
-	h.fails("再起動しました", "stop")
+	h.fails("was started again", "stop")
 	h.expect(want)
 	if got := names(t, h.file("masked")); got != "" || exists(h.setting(stoppedFile)) {
 		t.Errorf("masked = %s", got)
@@ -545,7 +569,7 @@ func TestFailedRestoreKeepsAStoppedServerStopped(t *testing.T) {
 	h.must("stop")
 	want := h.state()
 	write(t, h.file("crash-once"), "")
-	h.fails("停止したまま", "restore", h.saved()[0])
+	h.fails("left stopped", "restore", h.saved()[0])
 	h.expect(want)
 	if got := names(t, h.file("masked")); got != both {
 		t.Errorf("masked = %s", got)
@@ -569,7 +593,7 @@ func TestFailedRestoreToANewServer(t *testing.T) {
 				write(t, b.setting(appEnv), "ENCRYPTION_KEY=old\n")
 			}
 			write(t, b.file("crash-once"), "")
-			b.fails("停止したまま", "restore", "--settings", a.saved()[0])
+			b.fails("left stopped", "restore", "--settings", a.saved()[0])
 			if got := names(t, b.file("active")) + "/" + names(t, b.file("masked")); got != "/"+both {
 				t.Errorf("active / masked = %s", got)
 			}
@@ -590,7 +614,7 @@ func TestOnlyOneCommandAtATime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.fails("ほかの holoscopectl", "backup")
+	h.fails("another holoscopectl", "backup")
 	h.must("status")
 	unlock()
 	h.must("backup")

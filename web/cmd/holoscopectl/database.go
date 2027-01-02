@@ -93,7 +93,7 @@ func databaseInfo(ctx context.Context, path string, out io.Writer) error {
 			return err
 		}
 	}
-	_, err = fmt.Fprintf(out, "利用者 %d 人、配信の記録 %d 件 (DB のスキーマバージョン %d)\n", users, history, version)
+	_, err = fmt.Fprintf(out, "users: %d, stream records: %d, DB schema version: %d\n", users, history, version)
 	return err
 }
 
@@ -155,10 +155,10 @@ func dropOldNumbers(ctx context.Context, db *sql.DB, days int) error {
 func checkDatabase(ctx context.Context, db *sql.DB) error {
 	var result string
 	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
-		return fmt.Errorf("データベースを読めません: %w", err)
+		return fmt.Errorf("cannot read the database: %w", err)
 	}
 	if result != "ok" {
-		return errors.New("データベースが壊れています。")
+		return errors.New("the database is corrupt")
 	}
 	var users int
 	return db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&users)
