@@ -94,7 +94,7 @@ func (s *Server) Handler() http.Handler {
 	csrf.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "cross-origin request denied", http.StatusForbidden)
 	}))
-	e.Use(logRequests, securityHeaders, limitBody, echo.WrapMiddleware(csrf.Handler))
+	e.Use(logRequests, s.forceHTTPS, securityHeaders, limitBody, echo.WrapMiddleware(csrf.Handler))
 
 	e.StaticFS("/", echo.MustSubFS(staticFiles, "static"))
 	e.GET("/", s.home)
@@ -525,6 +525,23 @@ func limitBody(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		r := c.Request()
 		r.Body = http.MaxBytesReader(c.Response(), r.Body, 64<<10)
+		return next(c)
+	}
+}
+
+// forceHTTPS は、手前の中継が http で受けたと伝えてきたら、https で開き直させる
+func (s *Server) forceHTTPS(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		if !s.config.Secure() {
+			return next(c)
+		}
+		r := c.Request()
+		if r.Header.Get("X-Forwarded-Proto") == "http" {
+			to := *s.config.BaseURL
+			to.Path, to.RawPath, to.RawQuery = r.URL.Path, r.URL.RawPath, r.URL.RawQuery
+			return c.Redirect(http.StatusPermanentRedirect, to.String())
+		}
+		c.Response().Header().Set("Strict-Transport-Security", "max-age=31536000")
 		return next(c)
 	}
 }
