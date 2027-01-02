@@ -105,6 +105,28 @@ holoscopectl restore <file>    # データをバックアップの内容に戻�
 holoscopectl rollback <file>   # アプリのバージョンとデータを、バックアップを作った時点に戻す
 ```
 
+設定とデータは、サーバーの次の場所にあります。設定の原本はサーバーのファイルで、秘密情報を含むため、リポジトリには入れません。
+
+| 内容 | 場所 | 用意のしかた |
+|---|---|---|
+| アプリの設定 | `~/.config/holoscope/holoscope.env` | `holoscopectl setup` がひな形を作る。値は自分で書く |
+| Cloudflare Tunnel の設定 (使う場合だけ) | `~/.config/holoscope/tunnel.env` | `TUNNEL_TOKEN=...` の1行を自分で書く |
+| データ (DB) | Podman のボリューム `holoscope-data` | アプリが作る |
+| ソースコード | `~/gitrepo/holoscope` | `git clone` で取得し、`upgrade` が更新する |
+| バックアップ (設定、データ、commit の番号) | `~/.local/share/holoscope/backups/` | `holoscopectl` が作る |
+
+`holoscope.env` には、次の値を書きます。すべての項目の説明は、ファイルの中にあります。
+
+| 項目 | 入手先 |
+|---|---|
+| `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google Cloud の「認証情報」で作った OAuth クライアント |
+| `YOUTUBE_API_KEY` | Google Cloud の「認証情報」で作った API キー |
+| `BASE_URL` | 公開する URL |
+| `ADMIN_EMAILS`、`ALLOWED_EMAILS` | 管理者と、利用できる人のメールアドレス |
+| `ENCRYPTION_KEY` | `setup` が自動で作る。失くすと保存した認証情報を復号できず、全員が Google への接続と Discord の登録をやり直すことになる |
+
+設定を変える時は、サーバーのファイルを編集してから `holoscopectl deploy` を実行します。起動時に systemd がファイルを読み、コンテナに環境変数として渡します。開発用の `web/.env` はローカルのアプリだけが使い、サーバーには影響しません。
+
 `upgrade`、`restore`、`rollback` は、先に今のデータをバックアップし、失敗したら元のバージョンとデータに自動で戻します。
 
 バックアップは、サーバーの `~/.local/share/holoscope/backups/` に保存します。サーバーの故障に備えて、定期的に別のマシンにも保存してください。
