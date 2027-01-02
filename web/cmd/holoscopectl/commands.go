@@ -200,7 +200,7 @@ func (c *ctl) upgrade(ctx context.Context) error {
 		return err
 	}
 	if old == target {
-		c.say("Already up to date.")
+		c.say("The app is already up to date.")
 		return nil
 	}
 	if !c.isAncestor(ctx, old, target) {
@@ -218,7 +218,7 @@ func (c *ctl) upgrade(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := c.checkoutAndBuild(ctx, old, target, c.buildSelf); err != nil {
+	if err := c.checkoutAndBuild(ctx, old, target); err != nil {
 		return err
 	}
 	if err := c.replace(ctx, old, nil); err != nil {
@@ -227,9 +227,6 @@ func (c *ctl) upgrade(ctx context.Context) error {
 	err = c.sayVersion(ctx, "Upgraded")
 	if saved != "" {
 		c.say("If you find a problem later, this goes back to the previous version and data. Data added after the upgrade will be lost.\n  holoscopectl rollback %s", saved)
-	}
-	if selfErr := c.replaceSelf(); selfErr != nil {
-		return errors.Join(err, fmt.Errorf("upgraded the app, but could not replace holoscopectl: %w", selfErr))
 	}
 	return err
 }
@@ -259,7 +256,7 @@ func (c *ctl) rollback(ctx context.Context, path string) error {
 			return errors.New("cannot roll back: ENCRYPTION_KEY differs from the backup")
 		}
 		return nil
-	}, func(in contents, old string) error { return c.checkoutAndBuild(ctx, old, in.commit, nil) }, nil)
+	}, func(in contents, old string) error { return c.checkoutAndBuild(ctx, old, in.commit) }, nil)
 }
 
 // goBack は、バックアップのデータに戻す。check は何かを変える前に、prepare は止める前に、change は止めた後に呼ぶ

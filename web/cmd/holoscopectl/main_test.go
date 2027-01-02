@@ -1,15 +1,22 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -18,8 +25,10 @@ import (
 
 // github は、サーバーが取り込む元のリポジトリ
 type github struct {
-	t   *testing.T
-	dir string
+	t     *testing.T
+	dir   string
+	pages map[string]string // holoscopectl のリリース。場所と内容
+	url   string
 }
 
 // host は、フォルダを HOME にしたサーバー
@@ -32,7 +41,17 @@ type host struct {
 func newGitHub(t *testing.T) *github {
 	t.Helper()
 	t.Parallel()
-	g := &github{t, filepath.Join(t.TempDir(), "origin")}
+	g := &github{t: t, dir: filepath.Join(t.TempDir(), "origin"), pages: map[string]string{}}
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if page, ok := g.pages[r.URL.Path]; ok {
+			io.WriteString(w, page)
+		} else {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(web.Close)
+	g.url = web.URL
+	g.publish("0.1.0")
 	git(t, ".", "init", "-q", "-b", "main", g.dir)
 	if err := os.CopyFS(filepath.Join(g.dir, "deploy_scripts", "web"), os.DirFS("../../../deploy_scripts/web")); err != nil {
 		t.Fatal(err)
@@ -58,13 +77,41 @@ func (g *github) commit(title string, files ...string) {
 	git(g.t, g.dir, "commit", "-q", "--allow-empty", "-m", title)
 }
 
+// publish は、holoscopectl の新しいバージョンをリリースする
+func (g *github) publish(version string) {
+	g.t.Helper()
+	g.publishFile(version, program(version))
+}
+
+// program は、version と答えるだけの holoscopectl
+func program(version string) string {
+	return "#!/bin/sh\n[ \"$1\" = version ] && echo " + version + "\n"
+}
+
+func (g *github) publishFile(version, body string) {
+	g.t.Helper()
+	var archive bytes.Buffer
+	zipped := gzip.NewWriter(&archive)
+	files := tar.NewWriter(zipped)
+	err := files.WriteHeader(&tar.Header{Name: "holoscopectl", Mode: 0o755, Size: int64(len(body))})
+	_, writeErr := io.WriteString(files, body)
+	if err := errors.Join(err, writeErr, files.Close(), zipped.Close()); err != nil {
+		g.t.Fatal(err)
+	}
+	name := "holoscopectl_linux_" + runtime.GOARCH + ".tar.gz"
+	g.pages["/"+name] = archive.String()
+	g.pages["/checksums.txt"] = fmt.Sprintf("%x  other.tar.gz\n%x  %s\n", sha256.Sum256(nil), sha256.Sum256(archive.Bytes()), name)
+	g.pages["/latest"] = fmt.Sprintf(`{"tag_name": "v%s", "assets": [{"name": %q, "browser_download_url": %q}, {"name": "checksums.txt", "browser_download_url": %q}]}`,
+		version, name, g.url+"/"+name, g.url+"/checksums.txt")
+}
+
 // empty は、ソースだけを取得したサーバーを作る
 func (g *github) empty() *host {
 	g.t.Helper()
 	h := &host{t: g.t}
 	home := g.t.TempDir()
 	h.ctl = &ctl{server: newServer(home, filepath.Join(home, "holoscopectl"), &h.log), yes: true, in: strings.NewReader(""), out: &h.out}
-	h.program = helper
+	h.program, h.version, h.release = helper, "0.1.0", g.url+"/latest"
 	write(g.t, h.self, "ctl old")
 	git(g.t, ".", "clone", "-q", g.dir, h.repo)
 	return h
@@ -407,6 +454,7 @@ func TestUpgrade(t *testing.T) {
 		t.Errorf("log = %s", h.log.String())
 	}
 	g.commit("second")
+	g.publish("0.2.0")
 	h.yes = false
 	h.fails("cancelled", "upgrade")
 	h.in = strings.NewReader("y\n")
@@ -415,11 +463,78 @@ func TestUpgrade(t *testing.T) {
 	if len(h.saved()) != 1 {
 		t.Error("did not save a backup")
 	}
-	if body, _ := os.ReadFile(h.self); string(body) != "ctl second" {
+	if body, _ := os.ReadFile(h.self); string(body) != program("0.2.0") {
 		t.Errorf("holoscopectl = %s", body)
 	}
 	if info, _ := os.Stat(h.self); info.Mode().Perm() != 0o755 {
 		t.Errorf("mode = %v", info.Mode())
+	}
+}
+
+// holoscopectl だけを置き換え、アプリには触れない
+func TestSelfUpdate(t *testing.T) {
+	g := newGitHub(t)
+	h := g.server("a", "subaru")
+	expect := func(want string) {
+		t.Helper()
+		if body, _ := os.ReadFile(h.self); string(body) != want || exists(h.self+".new") {
+			t.Errorf("holoscopectl = %s, want %s", body, want)
+		}
+	}
+	h.must("version")
+	if h.out.String() != "0.1.0\n" {
+		t.Errorf("version = %q", h.out.String())
+	}
+	h.must("self-update")
+	if !strings.Contains(h.log.String(), "already the latest") {
+		t.Errorf("log = %s", h.log.String())
+	}
+	g.publish("0.0.9") // 古いものには戻さない
+	h.must("self-update")
+	expect("ctl old")
+
+	// 途中で失敗したら、今のものを残す
+	g.publish("0.10.0")
+	g.pages["/checksums.txt"] = strings.ReplaceAll(g.pages["/checksums.txt"], "holoscopectl_", "other_")
+	h.fails("checksum", "self-update")
+	delete(g.pages, "/checksums.txt")
+	h.fails("404", "self-update")
+	g.publishFile("0.10.0", "not a program")
+	h.fails("does not run", "self-update")
+	g.publishFile("0.10.0", "#!/bin/sh\nexit 1\n")
+	h.fails("does not run", "self-update")
+	g.publishFile("0.10.0", program("0.9.0"))
+	h.fails(`is version "0.9.0"`, "self-update")
+	expect("ctl old")
+
+	g.publish("0.10.0")
+	g.commit("second")
+	h.must("self-update")
+	expect(program("0.10.0"))
+	h.expect(both + " / first / first / a / subaru")
+
+	// アプリを更新した後に失敗しても、アプリは新しいまま動かす
+	g.pages["/latest"] = "broken"
+	h.fails("the app is up to date", "upgrade")
+	h.expect(both + " / second / second / a / subaru")
+}
+
+// 最初のリリースの前でも、アプリは更新できる
+func TestUpgradeBeforeTheFirstRelease(t *testing.T) {
+	g := newGitHub(t)
+	h := g.server("a", "subaru")
+	h.version = "0.0.0"
+	delete(g.pages, "/latest")
+	g.commit("second")
+	for _, command := range []string{"self-update", "upgrade", "upgrade"} { // 最後は、アプリが最新の時
+		h.must(command)
+		if !strings.Contains(h.log.String(), "no release yet") {
+			t.Errorf("%s: log = %s", command, h.log.String())
+		}
+	}
+	h.expect(both + " / second / second / a / subaru")
+	if body, _ := os.ReadFile(h.self); string(body) != "ctl old" {
+		t.Errorf("holoscopectl = %s", body)
 	}
 }
 

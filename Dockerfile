@@ -5,7 +5,7 @@ COPY web/go.mod web/go.sum ./
 RUN go mod download
 COPY web/ ./
 
-# サーバーを操作するコマンド。アプリのイメージには入れない
+# サーバーを操作するコマンド。配布するものは .goreleaser.yml で作る。0.0.0 からの upgrade がここを使う
 #   podman build --target ctl -o ~/.local/bin .
 FROM --platform=$BUILDPLATFORM source AS ctl-build
 ARG TARGETOS TARGETARCH

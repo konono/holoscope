@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "go",
+  "include-component-in-tag": false,
+  "bootstrap-sha": "3fdb192ffe8878dbe0e8a327e3abae41be286eaf",
+  "packages": {
+    "web/cmd/holoscopectl": {
+      "package-name": "holoscopectl",
+      "initial-version": "0.1.0",
+      "extra-files": [{ "type": "generic", "path": "version.go" }]
+    }
+  }
+}

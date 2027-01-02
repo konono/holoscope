@@ -1,0 +1,26 @@
+# holoscopectl を GitHub Releases で配布する。リリースは release-please が作る
+version: 2
+
+project_name: holoscopectl
+
+release:
+  mode: keep-existing
+  replace_existing_artifacts: true
+
+builds:
+  - dir: web
+    main: ./cmd/holoscopectl
+    binary: holoscopectl
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE*]
+
+checksum:
+  name_template: checksums.txt

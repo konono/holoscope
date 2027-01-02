@@ -88,7 +88,8 @@ Podman の場合は、サーバーの上で `holoscopectl` を使います。roo
 ```
 git clone https://github.com/konono/holoscope ~/gitrepo/holoscope
 mkdir -p ~/.local/bin
-podman build --target ctl -o ~/.local/bin ~/gitrepo/holoscope   # holoscopectl をインストールする
+# holoscopectl をインストールする。CPU が x86_64 なら arm64 を amd64 に変える
+curl -fsSL https://github.com/konono/holoscope/releases/latest/download/holoscopectl_linux_arm64.tar.gz | tar xz -C ~/.local/bin holoscopectl
 loginctl enable-linger                                          # ログアウトした後も実行し続ける
 holoscopectl setup                                              # ~/.config/holoscope/holoscope.env を作る。値を書く
 holoscopectl deploy                                             # ビルドして起動する
@@ -101,6 +102,7 @@ holoscopectl status            # バージョン、動いているコンテナ�
 holoscopectl deploy            # 設定を変えた後に、再起動する
 holoscopectl backup            # データと設定をバックアップする
 holoscopectl upgrade           # main の最新バージョンに更新する。holoscopectl も更新する
+holoscopectl self-update       # holoscopectl だけを、最新のリリースに更新する。アプリは止まらない
 holoscopectl restore <file>    # データをバックアップの内容に戻す。--settings で設定と秘密情報も戻す
 holoscopectl rollback <file>   # アプリのバージョンとデータを、バックアップを作った時点に戻す
 ```
