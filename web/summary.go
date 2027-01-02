@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -25,7 +26,9 @@ const (
 type summaryPage struct {
 	page
 	Oshi    []Member
-	Member  Member
+	Also    []Member // 推しのほかに、一時的に見るメンバー。保存はせず、URL で引き継ぐ
+	Others  []Group  // 追加できるメンバー
+	Member  Member   // 推しも追加したメンバーもいなければ、空
 	Year    int
 	Years   []int     // 記録がある年
 	Since   time.Time // この年の記録を始めた日
@@ -70,7 +73,22 @@ type kindCount struct {
 }
 
 func (p summaryPage) Start() string { return dateLabel(p.Since) }
-func (s summary) Hours() int        { return int(s.Length.Round(time.Hour).Hours()) }
+
+// AlsoIDs は、一時的に見るメンバーを次の画面に引き継ぐための値
+func (p summaryPage) AlsoIDs() string { return p.AlsoWithout("") }
+
+// AlsoWithout は、AlsoIDs から1人を外した値
+func (p summaryPage) AlsoWithout(channelID string) string {
+	var ids []string
+	for _, m := range p.Also {
+		if m.ChannelID != channelID {
+			ids = append(ids, m.ChannelID)
+		}
+	}
+	return strings.Join(ids, ",")
+}
+
+func (s summary) Hours() int { return int(s.Length.Round(time.Hour).Hours()) }
 func (s summary) Bands() (bands []string) {
 	for hour := 0; hour < 24; hour += bandHours {
 		bands = append(bands, fmt.Sprintf("%d時〜", hour))
@@ -139,7 +157,7 @@ func (s *Store) HistorySpan(ctx context.Context) (first, last time.Time, err err
 	return time.Unix(from.Int64, 0).In(jst), time.Unix(until.Int64, 0).In(jst), nil
 }
 
-// loadSummary は、選ばれた推しと年の配信を読む。推しがいなければ、Member は空になる
+// loadSummary は、選ばれたメンバーと年の配信を読む。推しも追加したメンバーもいなければ、Member は空になる
 func (s *Server) loadSummary(c *echo.Context) (p summaryPage, broadcasts []broadcast, err error) {
 	ctx, u := c.Request().Context(), c.Get("user").(*User)
 	settings, err := s.store.Settings(ctx, u.ID)
@@ -147,12 +165,28 @@ func (s *Server) loadSummary(c *echo.Context) (p summaryPage, broadcasts []broad
 		return p, nil, err
 	}
 	p = summaryPage{page: page{Title: "推しのまとめ", User: u}, Oshi: settings.pick(s.members), Year: time.Now().In(jst).Year()}
-	if len(p.Oshi) == 0 {
+	chosen := c.QueryParam("member")
+	also := append(strings.Split(c.QueryParam("also"), ","), chosen)
+	for _, m := range s.members {
+		if !settings.Favorites[m.ChannelID] && slices.Contains(also, m.ChannelID) {
+			p.Also = append(p.Also, m)
+		}
+	}
+	shown := slices.Concat(p.Oshi, p.Also)
+	for _, g := range s.groups {
+		g.Members = slices.DeleteFunc(slices.Clone(g.Members), func(m Member) bool {
+			return slices.ContainsFunc(shown, func(other Member) bool { return other.ChannelID == m.ChannelID })
+		})
+		if len(g.Members) > 0 {
+			p.Others = append(p.Others, g)
+		}
+	}
+	if len(shown) == 0 {
 		return p, nil, nil
 	}
-	p.Member = p.Oshi[0]
-	for _, m := range p.Oshi {
-		if m.ChannelID == c.QueryParam("member") {
+	p.Member = shown[0]
+	for _, m := range shown {
+		if m.ChannelID == chosen {
 			p.Member = m
 		}
 	}
@@ -184,7 +218,7 @@ func (s *Server) summary(c *echo.Context) error {
 	if len(broadcasts) > 0 {
 		p.Summary = s.summarize(p.Member.ChannelID, broadcasts)
 	}
-	if len(p.Oshi) > 0 && p.Year == time.Now().In(jst).Year() {
+	if p.Member.ChannelID != "" && p.Year == time.Now().In(jst).Year() {
 		if p.Numbers, err = s.store.ChannelNumbers(c.Request().Context(), p.Member.ChannelID); err != nil {
 			return err
 		}
@@ -235,7 +269,7 @@ func (s *Server) breakdown(c *echo.Context) error {
 		p.Heading = p.Member.Name + "と" + s.person(with).Name + "の、公式チャンネルでの共演"
 		p.Entries = s.collabs(broadcasts, id, true)[with]
 	}
-	if p.Heading == "" || len(p.Oshi) == 0 {
+	if p.Heading == "" || p.Member.ChannelID == "" {
 		return c.Redirect(http.StatusSeeOther, "/stats")
 	}
 	slices.Reverse(p.Entries)

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestSummaryOfOneYear(t *testing.T) {
 	text := strings.Join(strings.Fields(body), " ")
 	for _, want := range []string{
 		">4<small>回</small></a></dd></div> <div><dt>配信した日", "<dt>配信した日</dt><dd>4<small>日", "</small>6<small>時間", "show=guest\">3<small>回", "show=official\">1<small>回",
-		"土曜日の21〜24時に始まる配信が、いちばん多いです", "1月1日から記録した", "終わりを確かめられた3回分",
+		"土曜日の21〜24時に始まる配信が、いちばん多いです", "1月1日から記録した", "終わった時刻が分かる3回分",
 		`<th scope="row">土</th>`, `<td data-level="2">2</td>`, `<td data-level="1">1</td>`,
 		"外の人 1回の内訳", other.Name + " 3回の内訳", "<span>歌枠</span><b>1回</b>"} {
 		check(t, strings.Contains(text, want), "missing "+want)
@@ -162,4 +163,43 @@ func TestBreakdownLinksWork(t *testing.T) {
 		_, page := b.do("GET", html.UnescapeString(link[1]), nil)
 		check(t, strings.Contains(page, "年に1回ありました"), link[1])
 	}
+}
+
+// 推しでないメンバーも、推しに登録せずに見られる
+func TestSummaryOfOtherMembers(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.fakeSync("ok")
+	oshi, other, third := a.server.members[0], a.server.members[1], a.server.members[2]
+	a.saveHistory("other", a.server.scheduleNames(other.ChannelID)[0], `["外の人"]`, time.Now().Add(-time.Minute), time.Minute)
+	a.store.db.Exec("UPDATE history SET ended_at = 0") // 終わった時刻は分からない
+	get := func(path string) string {
+		resp, body := b.do("GET", path, nil)
+		check(t, resp.StatusCode == http.StatusOK, path+": "+resp.Status)
+		return html.UnescapeString(body)
+	}
+	title := func(m Member) string { return m.Name + "の" + strconv.Itoa(time.Now().In(jst).Year()) + "年" }
+
+	body := get("/stats")
+	check(t, strings.Contains(body, "推しを選ぶと") && strings.Contains(body, "ほかのメンバーを追加"), "members can be added before choosing any oshi")
+	check(t, strings.Contains(get("/stats?member="+other.ChannelID), title(other)), "without any oshi")
+
+	a.store.db.Exec("INSERT INTO favorites VALUES (1, ?)", oshi.ChannelID)
+	check(t, strings.Contains(get("/stats"), title(oshi)), "an oshi comes first")
+	body = get("/stats?member=" + other.ChannelID + "&also=" + third.ChannelID + ",UCunknown," + oshi.ChannelID)
+	check(t, strings.Contains(body, title(other)) && !strings.Contains(body, "UCunknown"), body)
+	check(t, strings.Contains(body, "まだ分かりません") && strings.Contains(body, "終わった時刻が分かる配信だけ"), "the reason should be shown")
+	check(t, strings.Count(body, "を外す") == 2 && !strings.Contains(body, oshi.Name+"を外す"), "only added members can be removed")
+	// 追加したメンバーは、内訳を見て戻っても残る
+	link := regexp.MustCompile(`/stats/details[^"]+show=own`).FindString(body)
+	body = get(link)
+	check(t, strings.Contains(body, "watch?v=other") && strings.Contains(body, title(other)+"に戻る"), body)
+	back := regexp.MustCompile(`/stats\?[^"]+`).FindString(body)
+	check(t, strings.Count(get(back), "を外す") == 2, back)
+	// 見ているメンバーを外すと、推しに戻る
+	remove := regexp.MustCompile(`href="([^"]+)" aria-label="` + other.Name + `を外す"`).FindStringSubmatch(get(back))
+	body = get(remove[1])
+	check(t, strings.Contains(body, title(oshi)) && strings.Count(body, "を外す") == 1, remove[1])
+	var favorites int
+	a.store.db.QueryRow("SELECT count(*) FROM favorites").Scan(&favorites)
+	check(t, favorites == 1, "looking should not change the oshi")
 }

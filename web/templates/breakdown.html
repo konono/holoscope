@@ -1,5 +1,5 @@
 {{template "header" .}}
-<p class="mb-3 text-sm"><a class="link" href="/stats?member={{.Member.ChannelID}}&amp;year={{.Year}}">← {{.Member.Name}}の{{.Year}}年に戻る</a></p>
+<p class="mb-3 text-sm"><a class="link" href="/stats?member={{.Member.ChannelID}}&amp;year={{.Year}}{{with .AlsoIDs}}&amp;also={{.}}{{end}}">← {{.Member.Name}}の{{.Year}}年に戻る</a></p>
 <h1>{{.Heading}}</h1>
 <p class="mt-2 mb-6 text-muted-foreground">{{.Year}}年に{{comma (len .Entries)}}回ありました。新しい順に並べています。</p>
 {{if .Entries}}<section class="card overflow-hidden"><ul>

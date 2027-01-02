@@ -100,6 +100,9 @@
   .chips a { @apply flex min-h-9 flex-wrap items-center gap-x-1.5 px-3 py-1 sm:min-h-8; }
   .chips a[href] { @apply hover:underline hover:underline-offset-4 rounded-full focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none; }
   .chips .mark { @apply text-base leading-none; }
+  .chips li:has(.chip-remove) { @apply flex items-center; }
+  .chips .chip-remove { @apply min-w-9 justify-center px-2 text-base leading-none hover:no-underline sm:min-w-8; }
+  .add-member > summary { @apply list-none [&::-webkit-details-marker]:hidden; }
   .chips small { @apply text-xs font-normal; }
 
   .stream { @apply grid grid-cols-[7rem_1fr] gap-x-3 border-b px-4 py-3.5 last:border-b-0 sm:grid-cols-[4rem_10rem_1fr] sm:gap-x-4 sm:px-6; }
