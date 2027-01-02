@@ -23,6 +23,8 @@ TOKEN_URI = 'https://oauth2.googleapis.com/token'
 SOON_HEADING = '配信がもうすぐ開始されます！'
 # 15分ごとの起動が少し遅れても通知が漏れないようにする余裕。重複は DB で防ぐ
 SOON_MARGIN = 60
+# 予定の時刻を過ぎても始まらない配信を、ホームに残す時間。web/catalog.go の lateStart と同じ
+LATE_HOURS = 3
 # Lambda 版が送る通知の見出しと、設定画面の種類の対応
 KINDS = {
     '新しい配信が追加されました': 'added',
@@ -246,11 +248,12 @@ def kept_streams(user, streams, source, store, now):
 
 def home_streams(events, members):
     """画面に出す、終わった配信、配信中、これからの配信を、出演する推しと一緒に返す"""
-    now = arrow.utcnow()
+    # 予定の時刻ちょうどには始まらないことが多い。外すと、次の同期まで画面から消えてしまう
+    since = arrow.utcnow().shift(hours=-LATE_HOURS)
     return [(e.id, e.title, int(e.scheduled_start_time.timestamp()),
              int(bool(e.actual_start_time and not e.actual_end_time)), e.channel_id,
              ' '.join(members[name] for name in e.collaborate or [e.actor]), e.channel_title,
              int(bool(e.actual_end_time)),
              int(e.actual_start_time.timestamp()) if e.actual_start_time else 0)
             for e in events
-            if e.actual_end_time or e.actual_start_time or e.scheduled_start_time > now]
+            if e.actual_end_time or e.actual_start_time or e.scheduled_start_time > since]
