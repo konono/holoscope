@@ -91,9 +91,9 @@ func (p settingsPage) Near(channelID string, days int) *memorial {
 
 var notices = map[string]string{
 	"oshi":    "推しを保存しました。",
-	"later":   "推しを保存しました。カレンダーには、次の自動のカレンダー同期で入ります。",
+	"later":   "推しを保存しました。カレンダーには次の自動のカレンダー同期で入ります。",
 	"notify":  "送り先の設定を保存しました。",
-	"webhook": "Discordの送り先を登録しました。「テスト通知」で、届くか確かめてください。",
+	"webhook": "Discordの送り先を登録しました。「テスト通知」で届くか確かめてください。",
 	"removed": "Discordの送り先を解除しました。",
 	"test":    "テスト通知を送りました。Discordを確認してください。",
 }

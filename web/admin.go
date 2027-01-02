@@ -396,7 +396,7 @@ var adminErrors = map[string]string{
 	"not-synced":   "この利用者は、今は同期できません。",
 	"bad-email":    "メールアドレスの形が正しくありません。",
 	"too-long":     "お知らせが長すぎます。",
-	"unconfirmed":  "削除するには、確認のチェックを入れてください。",
+	"unconfirmed":  "削除するには確認のチェックを入れてください。",
 	"is-admin":     "管理者は停止も削除もできません。先に設定のADMIN_EMAILSから外してください。",
 	"alert-absent": "ALERT_WEBHOOK_URLが設定されていません。",
 }

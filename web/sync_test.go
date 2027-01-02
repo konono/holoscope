@@ -42,7 +42,7 @@ func TestSavingFavoritesStartsSync(t *testing.T) {
 	a.server.runner.runPending(t.Context())
 	a.store.db.Exec("INSERT INTO streams (user_id, video_id, title, start_at, live) VALUES (1, 'live0000000', '<b>Live</b>', 1, 1), (1, 'next0000000', 'Next', 1798801200, 0)")
 	_, body = b.do("GET", "/", nil)
-	check(t, len(*calls) == 1 && strings.Contains(body, "に、カレンダーを最新にしました") && strings.Contains(body, "次は") && !strings.Contains(body, `http-equiv="refresh"`), body)
+	check(t, len(*calls) == 1 && strings.Contains(body, "に更新しました") && strings.Contains(body, "次は") && !strings.Contains(body, `http-equiv="refresh"`), body)
 	check(t, strings.Contains(body, "配信中") && strings.Contains(body, "&lt;b&gt;Live") && strings.Contains(body, "1月1日（金）</h3>") && strings.Contains(body, ">20:00<"), body)
 	check(t, strings.Index(body, "Live&lt;") < strings.Index(body, ">Next<"), "live streams come first")
 }
@@ -150,7 +150,7 @@ func TestRunnerFailureIsShown(t *testing.T) {
 	a.choose(b)
 	a.server.runner.runPending(t.Context())
 	_, body := b.do("GET", "/", nil)
-	check(t, strings.Contains(body, "は、カレンダーを更新できませんでした") && strings.Contains(body, "今すぐカレンダー同期"), body)
+	check(t, strings.Contains(body, "の同期ではカレンダーを更新できませんでした") && strings.Contains(body, "今すぐカレンダー同期"), body)
 }
 
 func TestRequestDuringSyncRunsAgain(t *testing.T) {
@@ -193,7 +193,7 @@ func TestDeletedCalendarCanBeRecreated(t *testing.T) {
 	check(t, before != after && len(a.google.calendars) == 2, "exactly one new calendar should be created")
 	a.server.runner.runPending(t.Context())
 	_, body = b.do("GET", "/", nil)
-	check(t, strings.Contains(body, "に、カレンダーを最新にしました"), body)
+	check(t, strings.Contains(body, "に更新しました"), body)
 }
 
 func TestSyncTargets(t *testing.T) {
@@ -376,7 +376,7 @@ func TestHomeDoesNotClaimNoStreamsAfterAProblem(t *testing.T) {
 	for status, none := range map[string]bool{"ok": true, "partial": false, "error": false} {
 		a.store.db.Exec("UPDATE users SET sync_status = ?, synced_at = ?", status, time.Now().Unix())
 		_, body := b.do("GET", "/", nil)
-		check(t, strings.Contains(body, "配信予定は、まだ出ていません") == none, status)
+		check(t, strings.Contains(body, "配信予定はまだありません") == none, status)
 		check(t, strings.Contains(body, "配信予定を表示できません") != none, status)
 	}
 }

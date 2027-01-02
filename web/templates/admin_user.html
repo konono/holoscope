@@ -18,7 +18,7 @@
   </div>
 </section>
 {{if .Admin}}
-<p class="card card-content text-muted-foreground">管理者は、停止も削除もできません。</p>
+<p class="card card-content text-muted-foreground">管理者は停止も削除もできません。</p>
 {{else}}
 <section class="card divide-y divide-border">
   <div class="card-content">
@@ -34,7 +34,7 @@
   <div class="card-content pt-6">
     <h2 class="mb-2">削除</h2>
     <p>保存している情報をすべて削除し、Googleとの連携を解除します。元には戻せません。本人のGoogleカレンダーは残ります。</p>
-    <p class="hint mt-2">招待されている人は、もう一度登録できます。登録させたくない場合は、招待も取り消してください。停止中の人を削除すると、停止も解除されます。</p>
+    <p class="hint mt-2">招待されている人はもう一度登録できます。登録させたくない場合は、招待も取り消してください。停止中の人を削除すると停止も解除されます。</p>
     <form class="mt-4" method="post" action="/admin/users/{{.ID}}/delete">
       <label class="checkbox mb-4"><input type="checkbox" name="confirm" value="1" required> この利用者を完全に削除する</label>
       <button class="btn btn-destructive">削除する</button>

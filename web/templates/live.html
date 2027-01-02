@@ -1,11 +1,11 @@
 {{template "header" .}}
 <h1>今やっている配信</h1>
-<p class="hint mt-2 mb-6">{{if .FetchedAt.IsZero}}推しと関わりのある配信から順に並びます。{{else}}{{.At}} に調べた配信を、推しと関わりのあるものから順に並べています。15分ごとに新しくなります。{{end}}</p>
-{{if not .Favorites}}<p class="alert"><span><a class="link" href="/oshi">推しを選ぶ</a>と、推しの配信や、推しとコラボした人の配信が先に出ます。</span></p>{{end}}
+<p class="hint mt-2 mb-6">{{if .FetchedAt.IsZero}}推しと関わりのある配信から順に並びます。{{else}}推しと関わりのある配信から順に並べています。{{.At}} に調べたもので、15分ごとに新しくなります。{{end}}</p>
+{{if not .Favorites}}<p class="alert"><span><a class="link" href="/oshi">推しを選ぶ</a>と、推しの配信や推しとコラボした人の配信が先に出ます。</span></p>{{end}}
 <section class="card overflow-hidden">
 {{if .Sections}}{{template "streams" .Sections}}
-{{else if .FetchedAt.IsZero}}<p class="card-content text-center text-muted-foreground">配信を調べられていません。次の自動のカレンダー同期のあとに、もう一度開いてください。</p>
-{{else}}<p class="card-content text-center text-muted-foreground">今は、配信中の人がいません。<br>これからの予定は、<a class="link" href="/">ホーム</a>で確かめられます。</p>{{end}}
+{{else if .FetchedAt.IsZero}}<p class="card-content text-center text-muted-foreground">まだ配信を調べられていません。次の自動のカレンダー同期のあとにもう一度開いてください。</p>
+{{else}}<p class="card-content text-center text-muted-foreground">今は配信中の人がいません。<br>これからの予定は<a class="link" href="/">ホーム</a>で確かめられます。</p>{{end}}
 </section>
-{{if .Sections}}<p class="hint mt-4">視聴中の人数は、YouTubeが公開している数です。公開していない配信には出ません。</p>{{end}}
+{{if .Sections}}<p class="hint mt-4">視聴中の人数はYouTubeが公開している数です。公開していない配信には出ません。</p>{{end}}
 {{template "footer" .}}

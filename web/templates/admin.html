@@ -48,7 +48,7 @@
   <form class="card-content" method="post" action="/admin/announcement">
     <label class="label" for="text">本文（{{.AnnouncementMaxRunes}}文字まで）</label>
     <textarea class="input" id="text" name="text" rows="3" maxlength="{{.AnnouncementMaxRunes}}" aria-describedby="text-help">{{.CurrentAnnouncement}}</textarea>
-    <p class="hint mt-2 mb-4" id="text-help">メンテナンスの予定などを、ログイン前の画面も含む全ページの上に出します。空にして保存すると消えます。</p>
+    <p class="hint mt-2 mb-4" id="text-help">メンテナンスの予定などを、ログイン前の画面も含む全ページの上に出します。空で保存すると消えます。</p>
     <button class="btn btn-primary">保存する</button>
   </form>
 </section>

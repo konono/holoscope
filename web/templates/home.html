@@ -7,12 +7,12 @@
   <div class="card-header"><div><h2>{{if or .Settings.Favorites .Reconnect (not .User.CalendarID) (eq .Sync.Status "calendar_missing")}}これからの配信{{else}}はじめかた{{end}}</h2>{{if .Settings.Favorites}}<p class="hint">Googleカレンダーの「ホロライブ配信予定」に自動で入ります。</p>{{end}}</div>{{if .User.CalendarID}}<a class="link text-sm" href="https://calendar.google.com/calendar/" target="_blank" rel="noreferrer">Googleカレンダーを開く</a>{{end}}</div>
   {{if .Reconnect}}
   <div class="card-content">
-    <p role="alert" class="mb-4 text-destructive">Googleカレンダーに書き込めなくなったため、予定の更新を止めています。もう一度Googleでログインすると、再開します。</p>
+    <p role="alert" class="mb-4 text-destructive">Googleカレンダーに書き込めなくなったため、予定の更新を止めています。もう一度Googleでログインすると再開します。</p>
     <a class="btn btn-primary" href="/login?consent=1">Googleでログインし直す</a>
   </div>
   {{else if not .User.CalendarID}}
   <div class="card-content">
-    <p class="mb-4">配信予定を入れるカレンダーが、まだ作成されていません。</p>
+    <p class="mb-4">配信予定を入れるカレンダーがまだありません。</p>
     <form method="post" action="/calendar"><button class="btn btn-primary">カレンダーを作成</button></form>
   </div>
   {{else if and (eq .Sync.Status "calendar_missing") (not .Sync.Busy)}}
@@ -22,24 +22,24 @@
   </div>
   {{else if not .Settings.Favorites}}
   <ol class="card-content space-y-6">
-    <li class="step"><span class="step-mark step-done">{{template "icon-check"}}</span><div><h3>専用のカレンダーができました</h3><p>あなたのGoogleカレンダーに「ホロライブ配信予定」が加わりました。配信予定は、すべてここに入ります。</p></div></li>
-    <li class="step"><span class="step-mark">2</span><div><h3>次は、推しを選びます</h3><p>推しを選ぶと、すぐに配信予定を調べてカレンダーに入れます。必要な設定はこれだけです。</p><a class="btn btn-primary mt-3" href="/oshi">推しを選ぶ</a></div></li>
-    <li class="step"><span class="step-mark step-later">3</span><div><h3>お好みで、通知を決めます</h3><p>配信が始まる前に知らせてほしい時だけ、あとから設定します。<a class="link" href="/help#remind">通知の選び方</a></p></div></li>
+    <li class="step"><span class="step-mark step-done">{{template "icon-check"}}</span><div><h3>専用のカレンダーができました</h3><p>Googleカレンダーに「ホロライブ配信予定」が加わりました。配信予定はすべてここに入ります。</p></div></li>
+    <li class="step"><span class="step-mark">2</span><div><h3>次は推しを選びます</h3><p>選ぶとすぐに配信予定を調べて、カレンダーに入れます。必要な設定はこれだけです。</p><a class="btn btn-primary mt-3" href="/oshi">推しを選ぶ</a></div></li>
+    <li class="step"><span class="step-mark step-later">3</span><div><h3>通知はお好みで</h3><p>配信の前に知らせてほしい時だけ設定します。あとからでもできます。<a class="link" href="/help#remind">通知の選び方</a></p></div></li>
   </ol>
   {{else if .Sync.Coming.Streams}}
   {{template "streams" .Sync.Coming}}
   {{with .Sync.Coming.Folded}}<details class="fold"><summary><span>ほか{{.}}件を見る</span><span>閉じる</span></summary></details>{{end}}
-  {{with .Sync.Coming.More}}<p class="folded hint border-t px-6 py-3">ほか{{.}}件は、カレンダーで確認できます。</p>{{end}}
+  {{with .Sync.Coming.More}}<p class="folded hint border-t px-6 py-3">ほか{{.}}件はカレンダーで確認できます。</p>{{end}}
   {{else if .Sync.Busy}}
   <p class="card-content py-12 text-center text-muted-foreground">配信予定を調べています。</p>
   {{else if eq .Sync.Status "error"}}
-  <p class="card-content py-12 text-center text-muted-foreground">うまく調べられなかったため、配信予定を表示できません。</p>
+  <p class="card-content py-12 text-center text-muted-foreground">配信を調べられなかったため、配信予定を表示できません。</p>
   {{else if eq .Sync.Status "partial"}}
   <p class="card-content py-12 text-center text-muted-foreground">一部の配信を調べられなかったため、配信予定を表示できません。</p>
   {{else if .Sync.Status}}
-  <p class="card-content py-12 text-center text-muted-foreground">推しの配信予定は、まだ出ていません。<br>枠が立つと、自動でここに出ます。</p>
+  <p class="card-content py-12 text-center text-muted-foreground">推しの配信予定はまだありません。<br>枠が立つとここに出ます。</p>
   {{else}}
-  <p class="card-content py-12 text-center text-muted-foreground">これから、推しの配信予定を調べます。</p>
+  <p class="card-content py-12 text-center text-muted-foreground">これから推しの配信予定を調べます。</p>
   {{end}}
 </section>
 <div class="home-side">
@@ -54,32 +54,32 @@
   <section class="card card-content">
     <div class="mb-3 flex items-center justify-between gap-3"><h2>カレンダー同期</h2>{{if .Sync.Busy}}<span class="badge">同期中</span>{{else if not .Sync.Status}}<span class="badge">これから</span>{{else if eq .Sync.Status "ok"}}<span class="badge badge-success">最新</span>{{else if eq .Sync.Status "partial"}}<span class="badge badge-warning">次回に再確認</span>{{else}}<span class="badge badge-destructive">失敗</span>{{end}}</div>
     {{if .Sync.Busy}}
-    <p role="status">推しの配信を調べて、カレンダーに入れています。終わると、ここに結果が出ます。</p>
+    <p role="status">推しの配信を調べてカレンダーに入れています。終わるとここに結果が出ます。</p>
     {{else}}
-    {{if not .Sync.Status}}<p>これから、推しの配信をカレンダーに入れます。</p>
-    {{else if eq .Sync.Status "ok"}}<p>{{.Sync.Last}} に、カレンダーを最新にしました。</p>
-    {{else if eq .Sync.Status "partial"}}<p role="alert">{{.Sync.Last}} に調べた時、一部がうまくいきませんでした。まだカレンダーに入っていない配信があるかもしれません。次の回に、もう一度試します。</p>
-    {{else}}<p role="alert">{{.Sync.Last}} は、カレンダーを更新できませんでした。次の回に、もう一度試します。</p>{{end}}
-    <p class="hint mt-1 mb-4">15分ごとに、自動で最新にします。次は {{.Sync.Next}} ごろです。</p>
+    {{if not .Sync.Status}}<p>これから推しの配信をカレンダーに入れます。</p>
+    {{else if eq .Sync.Status "ok"}}<p>{{.Sync.Last}} に更新しました。</p>
+    {{else if eq .Sync.Status "partial"}}<p role="alert">{{.Sync.Last}} の同期は一部がうまくいきませんでした。カレンダーに入っていない配信があるかもしれません。次の同期でもう一度試します。</p>
+    {{else}}<p role="alert">{{.Sync.Last}} の同期ではカレンダーを更新できませんでした。次の同期でもう一度試します。</p>{{end}}
+    <p class="hint mt-1 mb-4">15分ごとに自動で更新します。次は {{.Sync.Next}} ごろです。</p>
     <form method="post" action="/sync"><button class="btn btn-outline w-full" aria-describedby="sync-help">今すぐカレンダー同期</button></form>
-    <p class="hint mt-2" id="sync-help">公開されてから5分以内の配信は、まだ入らないことがあります。</p>
+    <p class="hint mt-2" id="sync-help">公開から5分以内の配信は、まだ入らないことがあります。</p>
     {{end}}
   </section>
   {{end}}
   <section class="card card-content">
     <div class="mb-3 flex items-center justify-between gap-3"><h2>Discord通知</h2>{{with .Settings.Sending}}<span class="badge badge-success">利用中</span>{{else}}<span class="badge">{{if $.Settings.Destinations}}オフ{{else}}未設定{{end}}</span>{{end}}</div>
     {{range .Settings.Destinations}}{{if .Failed}}<p class="mb-3 wrap-anywhere text-destructive" role="alert">「{{.Name}}」がDiscordで削除されたため、通知を止めています。</p>{{end}}
-    {{else}}<p class="mb-3 text-muted-foreground">使わなくても、カレンダーには予定が入ります。</p>{{end}}
+    {{else}}<p class="mb-3 text-muted-foreground">使わなくてもカレンダーには予定が入ります。</p>{{end}}
     {{if .Settings.Sending}}<ul class="mb-3 space-y-1 wrap-anywhere">{{range .Settings.Destinations}}{{if not (or .Failed .Off)}}<li>{{.Name}}</li>{{end}}{{end}}</ul>{{end}}
     <a class="link text-sm" href="/notifications">通知を設定</a>
   </section>
 </div>
 {{if and .Sync.Past.Streams .Settings.Favorites (not .Reconnect)}}
 <section class="card">
-  <div class="card-header"><div><h2>最近の配信</h2><p class="hint">昨日からの、終わった配信です。アーカイブが残っていれば、今からでも見られます。</p></div></div>
+  <div class="card-header"><div><h2>最近の配信</h2><p class="hint">昨日と今日の終わった配信です。アーカイブがあれば今からでも見られます。</p></div></div>
   {{template "streams" .Sync.Past}}
   {{with .Sync.Past.Folded}}<details class="fold"><summary><span>ほか{{.}}件を見る</span><span>閉じる</span></summary></details>{{end}}
-  {{if .Sync.Past.More}}<p class="folded hint border-t px-6 py-3">新しい{{len .Sync.Past.Streams}}件を出しています。</p>{{end}}
+  {{if .Sync.Past.More}}<p class="folded hint border-t px-6 py-3">新しい{{len .Sync.Past.Streams}}件だけを出しています。</p>{{end}}
 </section>
 {{end}}
 {{if .Settings.Favorites}}
@@ -88,8 +88,8 @@
   <ul class="wants">
     <li><a href="/help#remind"><b>配信が始まる前に知らせてほしい</b><span>GoogleカレンダーかDiscordの通知を使います</span></a></li>
     <li><a href="/help#phone"><b>スマホで予定を見たい</b><span>いつものカレンダーアプリに表示できます</span></a></li>
-    <li><a href="/oshi"><b>推しが増えた、選び直したい</b><span>選び直すと、予定も入れ替わります</span></a></li>
-    <li><a href="/help#missing"><b>見たい配信が出てこない</b><span>よくある理由と、確かめ方</span></a></li>
+    <li><a href="/oshi"><b>推しが増えた、選び直したい</b><span>選び直すと予定も入れ替わります</span></a></li>
+    <li><a href="/help#missing"><b>見たい配信が出てこない</b><span>よくある理由と確かめ方</span></a></li>
   </ul>
 </section>
 {{end}}
