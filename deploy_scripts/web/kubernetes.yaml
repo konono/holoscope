@@ -40,7 +40,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: holoscope
-          image: ghcr.io/konono/holoscope:0.2.0 # x-release-please-version
+          image: ghcr.io/konono/holoscope:0.3.0 # x-release-please-version
           envFrom:
             - secretRef:
                 name: holoscope
