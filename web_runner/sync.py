@@ -72,7 +72,7 @@ class WebHealth(HealthMonitor):
         self.store.save_state('health', self._state)
 
     def reuse(self, fallback):
-        """前回の結果を使い回す時は、代替取得をするかどうかも前回に合わせる"""
+        """前回の結果を再利用する時は、代替取得をするかどうかも前回に合わせる"""
         self._claimed = fallback
 
     def claim_fallback(self):
@@ -84,7 +84,7 @@ class WebHealth(HealthMonitor):
 
 
 def compact(item):
-    """控えを小さくするため、次の同期で比べる項目だけを残す"""
+    """キャッシュを小さくするため、次の同期で比べる項目だけを残す"""
     private = {k: v for k, v in item['extendedProperties']['private'].items()
                if k not in ('title', 'channel_id')}
     return {
@@ -94,7 +94,7 @@ def compact(item):
 
 
 class WebCalendar(GoogleCalendarUtils):
-    """登録済みの予定の控えがあれば、変更がある時だけ Google につなぐ"""
+    """登録済みの予定のキャッシュがあれば、変更がある時だけ Google につなぐ"""
 
     def __init__(self, calendar_id, connect, saved=None):
         self.calendar_id = calendar_id
@@ -209,7 +209,7 @@ def sync_user(user, members, source, store, connect, api_key, now, reread=False)
 
     calendar, events, problem, messages = attempt(None if reread else user.events)
     if calendar.reused and calendar.failures:
-        # 利用者が予定を消したなどで、控えと実際のカレンダーがずれている
+        # 利用者が予定を消したなどで、キャッシュと実際のカレンダーがずれている
         calendar, events, problem, more = attempt(None)
         messages = {**messages, **more}
 

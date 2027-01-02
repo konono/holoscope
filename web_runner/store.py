@@ -13,11 +13,11 @@ from functools import wraps
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 NONCE_SIZE = 12
-# 同期中の印の期限。同期中は延ばし続け、異常終了した時だけ期限が切れる
+# 同期のロックの期限。同期中は延ばし続け、異常終了した時だけ期限が切れる
 LEASE_SECONDS = 600
-# 通知の送信中の印の期限。送信中は延ばし続け、異常終了した時だけ期限が切れて送り直せる
+# 通知の送信のロックの期限。送信中は延ばし続け、異常終了した時だけ期限が切れて再送できる
 SENDING_SECONDS = 150
-# 登録済みの予定の控えを使う期間。全員が同時に読み直さないよう、この範囲でばらつかせる
+# 登録済みの予定のキャッシュを使う期間。全員が同時に再取得しないよう、この範囲でばらつかせる
 EVENTS_TTL = (18 * 3600, 24 * 3600)
 # 更新できない配信の一覧を残す日数。YouTube の規約の30日から、バックアップが残る7日と余裕の1日を引いたもの
 STREAMS_DAYS = 22
@@ -27,7 +27,7 @@ ACTIVE = ('NOT blocked AND (allowed(email) OR EXISTS'
 
 
 class LockLost(Exception):
-    """同期中の印の期限が切れ、別のプロセスが同じ人の同期を始めた"""
+    """同期のロックの期限が切れ、別のプロセスが同じ人の同期を始めた"""
 
 
 class Stopped(Exception):
@@ -69,7 +69,7 @@ class User:
     channel_ids: set
     # 推しを変えた直後は、追加された配信を1件ずつではなくまとめて通知する
     quiet: bool
-    # 登録済みの予定の控え (予定の ID → 内容)。信用できない時は None
+    # 登録済みの予定のキャッシュ (予定の ID → 内容)。信用できない時は None
     events: dict | None = field(default=None, repr=False)
     events_until: int = 0
 
@@ -99,7 +99,7 @@ class Store:
 
     @locked
     def claim(self, user_id):
-        """同期中の印を付ける。別のプロセスが同期中なら False を返す"""
+        """同期のロックを取得する。別のプロセスが同期中なら False を返す"""
         now = int(time.time())
         return self.db.execute(
             'UPDATE users SET locked_until = ?, locked_by = ? WHERE id = ? AND locked_until <= ?',
@@ -107,7 +107,7 @@ class Store:
 
     @locked
     def release(self, user_id):
-        # 期限切れの後に別のプロセスが付けた印は消さない
+        # 期限切れの後に別のプロセスが取得したロックは解除しない
         self.db.execute("UPDATE users SET locked_until = 0, locked_by = '' WHERE id = ? AND locked_by = ?",
                         (user_id, self.owner))
 
@@ -136,7 +136,7 @@ class Store:
 
     @locked
     def forget_events(self, user_id):
-        """書き込みの途中で止まった時に古い控えを使わないよう、書き込む前に無効にする"""
+        """書き込みの途中で止まった時に古いキャッシュを使わないよう、書き込む前に無効にする"""
         self.db.execute('UPDATE users SET events_until = 0 WHERE id = ?', (user_id,))
 
     @locked
@@ -186,7 +186,7 @@ class Store:
     def save_result(self, user, status, streams=None, events=None, reread=False):
         """結果を保存する。streams が None なら、前回の配信一覧を残す
 
-        events は登録済みの予定の控え。None なら、次の同期では Google から読み直す
+        events は登録済みの予定のキャッシュ。None なら、次の同期では Google から再取得する
         """
         until = 0
         if events is not None:
@@ -250,7 +250,7 @@ class Store:
 
     @locked
     def finish_soon(self, webhook_id, key, sent):
-        """送れたら送信済みにし、送れなければすぐに送り直せるようにする"""
+        """送れたら送信済みにし、送れなければすぐに再送できるようにする"""
         self.db.execute(
             "UPDATE soon_sent SET retry_at = ?, sent_by = '' "
             'WHERE webhook_id = ? AND video_id = ? AND start_at = ? AND sent_by = ?',

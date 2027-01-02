@@ -1,4 +1,4 @@
-"""ホロジュールと YouTube から取得した結果を、全員で使い回す"""
+"""ホロジュールと YouTube から取得した結果を、全員で再利用する"""
 
 import threading
 import time
@@ -19,13 +19,13 @@ from holoscope.members import FavoriteMembers, load_members
 from holoscope.utils import YoutubeUtils
 
 CHUNK = 50  # YouTube API が1回で受け付ける件数
-# 手動の同期では、この秒数以内に取得した結果があれば取り直さない
+# 手動の同期では、この秒数以内に取得した結果があれば再取得しない
 REUSE_SECONDS = 5 * 60
 # 1日の消費がこれを超えたら、手動の同期では取得しない。標準の枠 (10,000) の残りは自動の同期に使う
 MANUAL_LIMIT = 5000
 # 取得を止めている時に、代わりに使ってよい結果の古さ
 STALE_SECONDS = 60 * 60
-# 記録した時刻を1回の同期で取り直す上限 (1つで CHUNK 件)
+# 記録した時刻を1回の同期で再取得する上限 (1つで CHUNK 件)
 REFRESH_CHUNKS = 10
 VIDEO_KEYS = ('title', 'description', 'channelId', 'channelTitle', 'liveBroadcastContent')
 
@@ -100,7 +100,7 @@ class SharedYoutube(YoutubeUtils):
         return slim
 
     def fetch_videos(self, video_ids):
-        """前に取得した結果を使わずに取り直す。1回に CHUNK 件まで"""
+        """前に取得した結果を使わずに再取得する。1回に CHUNK 件まで"""
         self.quota.spend(1)
         return super().get_live_events(video_ids)
 
@@ -168,7 +168,7 @@ class Source:
             self.store.save_times(int(self.fetched_at), exact_times(self.youtube.videos.values()))
 
     def refresh_times(self, stats_days):
-        """記録した時刻を、保存できる期限が来る前に取り直す。YouTube からなくなったものは、時刻を消す"""
+        """記録した時刻を、保存できる期限が来る前に再取得する。YouTube からなくなったものは、時刻を消す"""
         now = int(time.time())
         ids = self.store.old_times(now - stats_days * 86400 * 2 // 3, REFRESH_CHUNKS * CHUNK)
         for start in range(0, len(ids), CHUNK):
@@ -223,7 +223,7 @@ class Source:
             return self._available
 
     def events(self, config, known_ids):
-        """推しの配信を選ぶ。推しと追跡中の配信が同じ人には、同じ結果を使い回す"""
+        """推しの配信を選ぶ。推しと追跡中の配信が同じ人には、同じ結果を再利用する"""
         listed = self.lists.get('holodule') or ()
         key = (tuple(config.holodule.holomenbers), tuple(i for i in known_ids if i not in listed))
         if key not in self._results:

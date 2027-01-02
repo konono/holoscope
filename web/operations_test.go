@@ -230,7 +230,7 @@ func TestPlainHTTPIsSentToHTTPS(t *testing.T) {
 		resp := get("https://holosco.pe", "http", path)
 		check(t, resp.StatusCode == 308 && resp.Header.Get("Location") == want, resp.Header.Get("Location"))
 	}
-	// 中継の https と、コンテナの中からの確認は、そのまま通す
+	// プロキシ経由の https と、コンテナの中からの確認は、そのまま通す
 	for _, proto := range []string{"https", ""} {
 		resp := get("https://holosco.pe", proto, "/healthz")
 		check(t, resp.StatusCode == 200 && resp.Header.Get("Strict-Transport-Security") != "", proto)

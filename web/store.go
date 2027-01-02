@@ -60,7 +60,7 @@ var migrations = []string{
 		PRIMARY KEY (user_id, video_id, start_at)
 	) STRICT, WITHOUT ROWID;
 	CREATE TABLE runner_state (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;`,
-	// events は登録済みの予定の控え、locked_until は同期中の印。どちらも web_runner が使う
+	// events は登録済みの予定のキャッシュ、locked_until は同期のロック。どちらも web_runner が使う
 	`ALTER TABLE users ADD COLUMN events TEXT NOT NULL DEFAULT '{}';
 	ALTER TABLE users ADD COLUMN events_until INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE users ADD COLUMN locked_until INTEGER NOT NULL DEFAULT 0;
@@ -71,7 +71,7 @@ var migrations = []string{
 	ALTER TABLE users ADD COLUMN calendar_claim TEXT NOT NULL DEFAULT '';
 	ALTER TABLE users ADD COLUMN calendar_claim_until INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE soon_sent ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;`,
-	// text は送り直すための本文、sent_by は送信中のプロセス
+	// text は再送するための本文、sent_by は送信中のプロセス
 	`ALTER TABLE soon_sent ADD COLUMN text TEXT NOT NULL DEFAULT '';
 	ALTER TABLE soon_sent ADD COLUMN sent_by TEXT NOT NULL DEFAULT '';`,
 	// 管理画面で使う。invites は画面から招待した人、sync_runs は同期の実績
@@ -175,12 +175,12 @@ var migrations = []string{
 	UPDATE users SET streams_at = synced_at WHERE sync_status IN ('ok', 'partial');
 	DELETE FROM streams WHERE user_id IN (SELECT id FROM users WHERE streams_at = 0);`,
 	// scheduled_at は、予定だった時にホロジュールにあった開始時刻。分からなければ0。
-	// finished_at は終了の見立てで、配信中と終了の確認の真ん中。確認が1時間より離れていたら、分からないので0。
+	// finished_at は終了の推定時刻で、配信中と終了の確認の真ん中。確認が1時間より離れていたら、分からないので0。
 	// length は配信時間 (秒) で、分からなければ0。どちらも、ほかの列からいつも自動で決まる。
 	// exact_times は、YouTube での実際の開始と終了の時刻。まだ終わっていなければ ended_at は0、
 	// 動画がなくなっていればどちらも0。ホロジュールには
-	// 終了の時刻がないので、別に持つ。YOUTUBE_STATS_DAYS を過ぎる前に web_runner が取り直し、
-	// 取り直せなければ消す。at は取得した時刻
+	// 終了の時刻がないので、別に持つ。YOUTUBE_STATS_DAYS を過ぎる前に web_runner が再取得し、
+	// 再取得できなければ消す。at は取得した時刻
 	`ALTER TABLE history ADD COLUMN scheduled_at INTEGER NOT NULL DEFAULT 0;
 	UPDATE history SET scheduled_at = start_at WHERE state = 3;
 	ALTER TABLE history ADD COLUMN finished_at INTEGER NOT NULL AS
@@ -216,7 +216,7 @@ func OpenStore(path string, box *Box) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	// WAL なども同じ権限で作られるよう、SQLite が開く前に本人だけが読めるファイルを用意する
+	// WAL なども同じ権限で作られるよう、SQLite が開く前に所有者だけが読めるファイルを用意する
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err

@@ -185,7 +185,7 @@ func destinationName(c *echo.Context) string {
 	return string(name[:min(len(name), maxNameLength)])
 }
 
-// destination は、URL にある送り先の番号を返す
+// destination は、URL にある送り先の ID を返す
 func destination(c *echo.Context) (int64, error) {
 	id, err := echo.PathParam[int64](c, "id")
 	if err != nil {

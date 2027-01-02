@@ -19,7 +19,7 @@ const (
 	backupSuffix   = ".db"
 	partialSuffix  = ".partial"
 	backupTimeout  = 30 * time.Minute
-	// 失敗した時も、この間隔でやり直す
+	// 失敗した時も、この間隔で再試行する
 	backupCheckInterval = time.Hour
 )
 
@@ -91,11 +91,11 @@ func removeOlder(dir, suffix string, limit time.Time) error {
 	return errors.Join(errs...)
 }
 
-// backup は、動作中の DB から矛盾のない写しを作る。途中で止まっても、不完全なものを完成したように見せない
+// backup は、動作中の DB から整合性のあるコピーを作る。途中で止まっても、不完全なものを完成したように見せない
 func (s *Store) backup(ctx context.Context, path string) error {
 	partial := path + partialSuffix
 	numbersLimit := time.Now().Add(-max(0, s.statsLifetime-backupLifetime)).Unix()
-	// VACUUM INTO は空のファイルになら書き込める。本人だけが読めるように先に作る
+	// VACUUM INTO は空のファイルになら書き込める。所有者だけが読めるように先に作る
 	file, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -105,7 +105,7 @@ func (s *Store) backup(ctx context.Context, path string) error {
 	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", partial); err != nil {
 		return err
 	}
-	// YouTube から取得したものは保存できる期間が決まっているので、写しを消す前に期限が来るものは入れない。
+	// YouTube から取得したものは保存できる期間が決まっているので、バックアップを消す前に期限が来るものは入れない。
 	// 同じ数を含む直近の取得結果は、戻しても古くて使えない
 	db, err := sql.Open("sqlite", partial)
 	if err != nil {

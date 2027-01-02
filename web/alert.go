@@ -11,7 +11,7 @@ import (
 // 問題が続いている間、もう一度知らせるまでの時間
 const alertRepeat = 24 * time.Hour
 
-// Alerter は、運営者に異常と復旧を Discord で知らせる。宛先がなければ何もしない
+// Alerter は、運営者に異常と復旧を Discord で知らせる。送り先がなければ何もしない
 type Alerter struct {
 	webhook string
 	client  *http.Client

@@ -93,7 +93,7 @@ func (s *Store) RemoveInvite(ctx context.Context, email string) error {
 type invite struct {
 	Email   string
 	AddedAt string
-	// UserID は、すでに登録していればその番号。なければ0
+	// UserID は、すでに登録していればその ID。なければ0
 	UserID int64
 }
 

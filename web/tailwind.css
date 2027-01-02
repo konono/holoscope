@@ -1,4 +1,4 @@
-/* 画面のスタイル。変更したら `mise run web-css` で static/style.css を作り直す */
+/* 画面のスタイル。変更したら `mise run web-css` で static/style.css を再ビルドする */
 /*! The theme and components are adapted from shadcn/ui (https://ui.shadcn.com), MIT License, Copyright (c) 2023 shadcn */
 @import "tailwindcss" source(none);
 @source "./templates";

@@ -530,7 +530,7 @@ func limitBody(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// forceHTTPS は、手前の中継が http で受けたと伝えてきたら、https で開き直させる
+// forceHTTPS は、前段のプロキシが http で受けたと伝えてきたら、https で開き直させる
 func (s *Server) forceHTTPS(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		if !s.config.Secure() {

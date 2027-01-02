@@ -1,7 +1,7 @@
 #!/bin/bash
-# 手元のアプリを、公開した後と同じ https://holosco.pe で開く (macOS 用)
+# ローカルのアプリを、公開後と同じ https://holosco.pe で開く (macOS 用)
 #
-# 専用の Chrome のウィンドウの中だけで holosco.pe を手元につなぐ。管理者の権限は使わず、
+# 専用の Chrome のウィンドウの中だけで holosco.pe をローカルのアプリにつなぐ。管理者の権限は使わず、
 # Mac の設定、ふだんの Chrome、ほかのアプリには影響しない。作ったものはすべて web/data/https/ に置く
 set -euo pipefail
 
@@ -30,7 +30,7 @@ if [ ! -x "$dir/sptth" ]; then
   git fetch -q --depth 1 https://github.com/Jxck/sptth.git "$COMMIT"
   git checkout -q FETCH_HEAD
   git apply "$here/redirect.patch"
-  # 入っている Rust をそのまま使い、別の版を入れない。CARGO_HOME は変えない (mise が Rust を入れ直してしまう)
+  # 入っている Rust をそのまま使い、別のバージョンを入れない。CARGO_HOME は変えない (mise が Rust を入れ直してしまう)
   rm rust-toolchain.toml
   cargo build --quiet --release --locked
   cp target/release/sptth "$dir/sptth"

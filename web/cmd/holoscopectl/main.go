@@ -1,5 +1,5 @@
 // holoscopectl は、Podman で holoscope を動かしているサーバーの上で使う。
-// 起動、更新、控えの作成と復元、引っ越しができる
+// 起動、更新、バックアップの作成と復元、移行ができる
 package main
 
 import (
@@ -17,20 +17,22 @@ import (
 const usage = `使い方: holoscopectl <コマンド>
 
   setup            設定ファイルを用意する。最初に1度だけ使う
-  deploy           今の版をビルドし直して起動する。最初の起動と、設定を変えた時に使う
-  status           版、動作、利用者の数を表示する
-  backup           データと設定の控えを、サーバーの中に保存する
-  upgrade          GitHub の main の最新版に更新する。holoscopectl も新しくする
-  restore <控え>   控えのデータに戻す。--settings を付けると、設定と秘密情報も戻す
-  rollback <控え>  控えを作った時の版とデータに、両方とも戻す。更新した後に問題が見つかった時に使う
-  stop             最後の控えを作って止める。再起動しても動き出さない。引っ越す時に使う
-  start            stop で止めたものを動かし直す
+  deploy           今のバージョンをビルドし直して起動する。最初の起動と、設定を変えた時に使う
+  status           バージョン、動作状況、利用者の数を表示する
+  backup           データと設定のバックアップを、サーバーの中に保存する
+  upgrade          GitHub の main の最新バージョンに更新する。holoscopectl も更新する
+  restore <file>   データをバックアップの内容に戻す。--settings を付けると、設定と秘密情報も戻す
+  rollback <file>  アプリのバージョンとデータを、バックアップを作った時点に戻す。更新後に問題が見つかった時に使う
+  stop             最後のバックアップを作って停止する。サーバーを再起動しても起動しない。別のサーバーへ移行する時に使う
+  start            stop で停止したものを再開する
 
-backup と stop は、後ろに - を付けると、控えを標準出力にも書く。手元に保存する時に使う:
-  ssh <サーバー> holoscopectl backup - > 控え.tar.gz
+<file> には、バックアップのファイルを指定する。
 
-upgrade、restore、rollback は、先に今のデータの控えを作り、失敗したら元に戻す。
---yes を付けると、確認せずに進める。控えは自動では消さない`
+backup と stop は、後ろに - を付けると、バックアップを標準出力にも書き出す。別のマシンに保存する時に使う:
+  ssh <サーバー> holoscopectl backup - > backup.tar.gz
+
+upgrade、restore、rollback は、先に今のデータをバックアップし、失敗したら元に戻す。
+--yes を付けると、確認せずに進める。バックアップは自動では削除しない`
 
 type ctl struct {
 	*server
@@ -110,7 +112,7 @@ func (c *ctl) run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer unlock()
-	if c.work, err = os.MkdirTemp("/var/tmp", "holoscopectl."); err != nil { // 本人だけが読める
+	if c.work, err = os.MkdirTemp("/var/tmp", "holoscopectl."); err != nil { // 所有者だけが読める
 		return err
 	}
 	defer func() {
@@ -156,5 +158,5 @@ func (c *ctl) confirm(ctx context.Context, question string) error {
 		}
 	case <-ctx.Done():
 	}
-	return errors.New("やめました。アプリとデータは変えていません。")
+	return errors.New("中止しました。アプリとデータは変えていません。")
 }

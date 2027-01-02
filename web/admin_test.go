@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// addUser は、管理される側の利用者を作り、番号を返す
+// addUser は、管理される側の利用者を作り、ID を返す
 func (a *app) addUser(email, calendarID string) *User {
 	a.t.Helper()
 	u, err := a.store.SaveLogin(context.Background(), "sub-"+email, email, "refresh-"+email)

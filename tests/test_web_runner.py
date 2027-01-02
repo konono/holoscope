@@ -466,7 +466,7 @@ def test_manual_sync_reuses_recent_results(world):
     world.run(1, fresh=False)
     assert len(world.youtube.calls) == 3
     world.run(1)
-    assert len(world.youtube.calls) == 3  # 自動の同期は必ず取り直す
+    assert len(world.youtube.calls) == 3  # 自動の同期は必ず再取得する
 
 
 def test_reusing_results_does_not_extend_their_life(world):
@@ -507,7 +507,7 @@ def test_manual_sync_stops_fetching_near_the_limit(world):
     quota['day'] = '2000-01-01'
     world.db.execute("UPDATE runner_state SET value = ? WHERE key = 'quota'", (json.dumps(quota),))
     world.run(1)
-    assert world.state('quota')['units'] == 3  # 日付が変わると数え直す
+    assert world.state('quota')['units'] == 3  # 日付が変わると0から数える
 
 
 def test_fallback_results_are_reused(world):
@@ -589,7 +589,7 @@ def test_everything_is_collected_without_users(world):
                     video(vid(2), SUBARU)]
     world.subscribers = {OKAYU: {'subscriberCount': '2000000'}}
     world.run()
-    assert not world.db.execute('SELECT * FROM history').fetchall()  # 通知の送り直しでは記録しない
+    assert not world.db.execute('SELECT * FROM history').fetchall()  # 通知の再送では記録しない
     world.run(resend=False)
     rows, streams, units = everything()
     assert all(rows.values()) and len(streams) == 2
@@ -712,7 +712,7 @@ def test_exact_times_are_refreshed_before_they_expire(world):
     run(0, 1)
     assert rows() == {vid(1): (began, 0, now), vid(2): (began, 0, now)}
 
-    # 一覧から消えて、利用者もいなくなった後でも、期限の前に取り直す。なくなった動画の時刻は消す
+    # 一覧から消えて、利用者もいなくなった後でも、期限の前に再取得する。なくなった動画の時刻は消す
     world.db.execute('DELETE FROM users')
     world.holodule = [vid(3)]
     world.videos[0]['liveStreamingDetails']['actualEndTime'] = arrow.get(ended).isoformat()
@@ -723,7 +723,7 @@ def test_exact_times_are_refreshed_before_they_expire(world):
     assert rows() == {vid(1): (began, ended, now + 20 * 86400), vid(2): (0, 0, now + 20 * 86400)}
     assert world.db.execute('SELECT length FROM exact_times ORDER BY video_id').fetchall() == [
         (ended - began,), (0,)]
-    # 取り直せないまま期限が来たら消す
+    # 再取得できないまま期限が来たら消す
     with patch('web_runner.source.SharedYoutube.fetch_videos', side_effect=OSError):
         run(45)
         assert rows()
@@ -732,7 +732,7 @@ def test_exact_times_are_refreshed_before_they_expire(world):
 
 
 def test_refreshing_does_not_bring_back_deleted_videos(world):
-    """同期の途中で動画がなくなっても、古い結果と新しい結果が食い違わない"""
+    """同期の途中で動画がなくなっても、古い結果と新しい結果が矛盾しない"""
     now = int(time.time())
     old = now - 20 * 86400
     world.add_user(1, OKAYU)
@@ -746,7 +746,7 @@ def test_refreshing_does_not_bring_back_deleted_videos(world):
 
     with patch('web_runner.source.SharedYoutube.fetch_videos', gone):
         world.run(1)
-    # この回に取得できた動画は取り直さず、取り直してもなかった動画の時刻は消えたままになる
+    # この回に取得できた動画は再取得せず、再取得してもなかった動画の時刻は消えたままになる
     assert asked == [vid(2)]
     assert [(r[0], r[1]) for r in world.db.execute('SELECT video_id, started_at FROM exact_times')] == [
         (vid(1), now - 3600), (vid(2), 0)]

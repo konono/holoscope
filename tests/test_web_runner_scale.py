@@ -70,10 +70,10 @@ def test_google_is_contacted_only_when_something_changed(world):
     world.run(1)
     assert (calendar.reads, calendar.log) == (1, ['insert', 'update'])
     world.run(1, fresh=False)
-    assert calendar.reads == 2  # 手動の同期は必ず読み直す
+    assert calendar.reads == 2  # 手動の同期は必ず再取得する
     world.db.execute('UPDATE users SET events_until = 1')
     world.run(1)
-    assert calendar.reads == 3  # 控えの期限が切れたら読み直す
+    assert calendar.reads == 3  # キャッシュの期限が切れたら再取得する
 
 
 def test_events_deleted_by_the_user_are_restored(world):
@@ -84,7 +84,7 @@ def test_events_deleted_by_the_user_are_restored(world):
     world.run(1, fresh=False)
     assert len(calendar.items) == 2
 
-    # 控えを使った更新が失敗したら、その場で読み直す
+    # キャッシュを使った更新が失敗したら、その場で再取得する
     removed = calendar.items.popitem()[1]['extendedProperties']['private']['video_id']
     world.videos = [video(v['id'], OKAYU, title='New') for v in world.videos]
     missing = HttpError(SimpleNamespace(status=404, reason='x'), b'')
@@ -358,7 +358,7 @@ SOON = '【通知】配信がもうすぐ開始されます！'
 
 
 def simulate(world, discord, start=10, minutes=31, crash_at=None):
-    """本番と同じ周期 (同期は15分、送り直しは1分ごと) で時刻を進め、通知が届いた分を返す
+    """本番と同じ周期 (同期は15分、再送は1分ごと) で時刻を進め、通知が届いた分を返す
 
     discord(分) は、その時刻に Discord が返す応答か例外
     """
@@ -377,7 +377,7 @@ def simulate(world, discord, start=10, minutes=31, crash_at=None):
                 patch('arrow.utcnow', lambda: begin.shift(minutes=minute)), \
                 patch.object(world, '_post', post), patch.object(notify.time, 'sleep'):
             if minute == crash_at:
-                # 送信中の印を付けた直後に異常終了し、送信も記録もされなかった
+                # 送信のロックを取得した直後に異常終了し、送信も記録もされなかった
                 with patch.object(runner.Runner, 'notify'):
                     world.run(1)
             elif minute % 15 == 0:
@@ -454,7 +454,7 @@ def test_an_expired_lock_taken_by_another_process(world):
     assert second.claim(1)
     with pytest.raises(LockLost):
         first.check_lock(1)
-    # 先のプロセスは、後のプロセスの印を延ばしたり消したりせず、結果も上書きしない
+    # 先のプロセスは、後のプロセスのロックを延長も解除もせず、結果も上書きしない
     world.db.execute('UPDATE users SET locked_until = ?', (int(time.time()) + 5,))
     first.renew()
     first.release(1)

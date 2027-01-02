@@ -8,7 +8,7 @@ import (
 )
 
 // Box は AES-256-GCM で暗号化する。形式は nonce (12バイト) + 暗号文 + タグ。
-// context は値の用途と持ち主を表し、別の場所の暗号文を流用できないようにする
+// context は値の用途と所有者を表し、別の場所の暗号文を流用できないようにする
 type Box struct{ aead cipher.AEAD }
 
 func NewBox(key []byte) (*Box, error) {

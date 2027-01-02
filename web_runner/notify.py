@@ -14,7 +14,7 @@ SEPARATOR = '\n\n'
 
 
 def combine(messages):
-    """(種類, 本文, 印) の列を、つなげても Discord の文字数の上限に収まる組に分ける"""
+    """(種類, 本文, 送信記録のキー) の列を、つなげても Discord の文字数の上限に収まる組に分ける"""
     groups, length = [], DISCORD_MAX_LENGTH
     for kind, text, key in messages:
         text = text[:DISCORD_MAX_LENGTH]

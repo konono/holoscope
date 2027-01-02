@@ -60,7 +60,7 @@ func TestTwoServersCreateOneCalendar(t *testing.T) {
 	check(t, len(a.google.calendars) == 1 && a.google.calendars[id], "two servers should create one calendar")
 }
 
-// Google が作成した後に応答が失われた場合、失敗を伝え、やり直すと使えるようになる
+// Google が作成した後に応答が失われた場合、失敗を伝え、再試行すると使えるようになる
 func TestLostResponseWhileCreatingCalendar(t *testing.T) {
 	a, _, _ := memberApp(t)
 	u := a.forgetCalendar()

@@ -1,7 +1,7 @@
 """指定された利用者の予定を同期する
 
 Web のプロセスから `python -m web_runner [--fresh] <利用者 ID>...` で呼ばれる。
-`--resend` を付けると、送れなかった通知だけを送り直す
+`--resend` を付けると、送れなかった通知だけを再送する
 """
 
 import argparse
@@ -46,7 +46,7 @@ class Runner:
         # 全員を同じ時刻で判定する
         self.now = arrow.utcnow()
         self.threads = int(env.get('SYNC_THREADS') or 5)
-        # 定期、手動、通知の送り直しは別のプロセスで同時に動くため、合計で上限に収まるように分ける。
+        # 定期、手動、通知の再送は別のプロセスで同時に動くため、合計で上限に収まるように分ける。
         # 上限は Google が1分10,000回、Discord が1秒50回
         self.google = Limiter(6000 if fresh else 2000)
         self.discord = Limiter(notices_per_second * 60)
@@ -66,7 +66,7 @@ class Runner:
         self.store.clean(stats_days)
         self.source.save()
         if self.fresh:
-            # この回に取得した結果で、消した行を戻さないように、保存した後に取り直す
+            # この回に取得した結果で、消した行を戻さないように、保存した後に再取得する
             self.refresh_times(stats_days)
         log.info(f'results: {dict(counts)}, YouTube quota used today: {self.source.quota.used}')
         self.report_health()
@@ -96,11 +96,11 @@ class Runner:
         try:
             log.info(f'recorded {history.record(self.store)} broadcasts')
         except Exception as e:
-            # 記録できなくても、同期は成功とする。次の回で取り直す
+            # 記録できなくても、同期は成功とする。次の回で再取得する
             log.error(f'could not record the broadcasts: {describe(e)}')
 
     def resend(self):
-        """送れなかった「もうすぐ開始」の通知を送り直す"""
+        """送れなかった「もうすぐ開始」の通知を再送する"""
         unsent = self.store.claim_unsent()
         with self.locks_kept(), ThreadPoolExecutor(self.threads) as notifications:
             for webhook_id, messages in unsent.items():
@@ -216,7 +216,7 @@ class Runner:
 
 
 def run(user_ids, env, fresh=True):
-    """fresh なら最新の配信情報を取得する。そうでなければ、カレンダーの方を必ず読み直す"""
+    """fresh なら最新の配信情報を取得する。そうでなければ、カレンダーを必ず再取得する"""
     Runner(env, fresh, 30 if fresh else 10).run(user_ids)
 
 
@@ -227,7 +227,7 @@ def resend(env):
 def main():
     parser = argparse.ArgumentParser(prog='web_runner')
     parser.add_argument('--fresh', action='store_true', help='必ず最新の情報を取得する')
-    parser.add_argument('--resend', action='store_true', help='同期せず、送れなかった通知だけを送り直す')
+    parser.add_argument('--resend', action='store_true', help='同期せず、送れなかった通知だけを再送する')
     parser.add_argument('user_ids', type=int, nargs='*')
     args = parser.parse_args()
     if args.resend:

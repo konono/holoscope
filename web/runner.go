@@ -20,7 +20,7 @@ const (
 	scheduledTimeout = 30 * time.Minute
 	manualTimeout    = 10 * time.Minute
 
-	// 送れなかった「もうすぐ開始」の通知を送り直す間隔。次の定期の同期では開始に間に合わない
+	// 送れなかった「もうすぐ開始」の通知を再送する間隔。次の定期の同期では開始に間に合わない
 	resendInterval = time.Minute
 	resendTimeout  = 5 * time.Minute
 
@@ -37,7 +37,7 @@ type Runner struct {
 	alerts *Alerter
 	// exec は指定した利用者を同期する。fresh なら必ず最新の情報を取得する。テストで差し替える
 	exec func(ctx context.Context, ids []int64, fresh bool) error
-	// resend は、送れなかった通知を送り直す。テストで差し替える
+	// resend は、送れなかった通知を再送する。テストで差し替える
 	resend func(ctx context.Context) error
 
 	mu sync.Mutex

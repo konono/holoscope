@@ -8,7 +8,7 @@ Pull=never
 EnvironmentFile=%h/.config/holoscope/holoscope.env
 Volume=holoscope-data.volume:/data
 Network=holoscope.network
-# Cloudflare Tunnel を使わず、手元のリバースプロキシから接続する場合に有効にする
+# Cloudflare Tunnel を使わず、同じサーバーのリバースプロキシから接続する場合に有効にする
 # PublishPort=127.0.0.1:8080:8080
 ReadOnly=true
 Tmpfs=/tmp
@@ -18,7 +18,7 @@ HealthCmd=holoscope health
 HealthInterval=30s
 HealthTimeout=5s
 HealthStartPeriod=30s
-# 応答しなくなったら止め、下の Restart で起動し直す
+# 応答しなくなったら止め、下の Restart で再起動する
 HealthOnFailure=kill
 Notify=healthy
 StopTimeout=45
