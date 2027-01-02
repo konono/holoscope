@@ -19,6 +19,8 @@ LEASE_SECONDS = 600
 SENDING_SECONDS = 150
 # 登録済みの予定の控えを使う期間。全員が同時に読み直さないよう、この範囲でばらつかせる
 EVENTS_TTL = (18 * 3600, 24 * 3600)
+# 更新できない配信の一覧を残す日数。YouTube の規約の30日から、バックアップが残る7日と余裕の1日を引いたもの
+STREAMS_DAYS = 22
 # 利用を停止されておらず、設定か画面で招待されている人だけを選ぶ条件
 ACTIVE = ('NOT blocked AND (allowed(email) OR EXISTS'
           ' (SELECT 1 FROM invites WHERE invites.email = users.email))')
@@ -199,6 +201,7 @@ class Store:
                  user.id, user.calendar_id, self.owner)).rowcount
             # 実行中に推しが変わっていたら、画面が選び直した一覧を残す。次の同期で正しくなる
             if updated and streams is not None and self._favorites(user.id) == user.channel_ids:
+                self.db.execute('UPDATE users SET streams_at = ? WHERE id = ?', (int(time.time()), user.id))
                 self.db.execute('DELETE FROM streams WHERE user_id = ?', (user.id,))
                 self.db.executemany(
                     'INSERT INTO streams'
@@ -260,6 +263,11 @@ class Store:
         self.db.execute('DELETE FROM soon_sent WHERE start_at < ?', (now - 86400,))
         self.db.execute('DELETE FROM viewers WHERE at < ?', (oldest,))
         self.db.execute('DELETE FROM subscribers WHERE at < ?', (oldest,))
+        self.db.execute('DELETE FROM sessions WHERE expires_at <= ?', (now,))
+        # 利用を止めた人や、失敗が続く人の分は、同期では入れ替わらない
+        self.db.execute('DELETE FROM streams WHERE user_id IN (SELECT id FROM users WHERE streams_at < ?)',
+                        (now - STREAMS_DAYS * 86400,))
+        self.db.execute("UPDATE users SET events = '{}' WHERE events_until <= ? AND events <> '{}'", (now,))
         # 直近の取得結果にも同じ数が入っている。使うのは1時間までなので、新しく取得しない間も残さない
         self.db.execute("DELETE FROM runner_state WHERE key IN ('snapshot', 'catalog')"
                         " AND json_extract(value, '$.fetched_at') < ?", (now - 86400,))

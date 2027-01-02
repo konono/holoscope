@@ -127,6 +127,10 @@ func rechooseStreams(ctx context.Context, tx *sql.Tx, userID int64, favorites []
 	if _, err := tx.ExecContext(ctx, "DELETE FROM streams WHERE user_id = ?", userID); err != nil {
 		return err
 	}
+	// 前からある配信も残るので、2回目からは時刻を進めない
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET streams_at = ? WHERE id = ? AND streams_at = 0", saved.FetchedAt, userID); err != nil {
+		return err
+	}
 	now := time.Now()
 	for _, stream := range chosen {
 		// 一覧を取得してから始まったはずの配信は、配信中かどうかが分からないので、同期に任せる

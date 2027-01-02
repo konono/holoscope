@@ -169,6 +169,11 @@ var migrations = []string{
 		count INTEGER NOT NULL,
 		PRIMARY KEY (channel_id, day)
 	) STRICT, WITHOUT ROWID;`,
+	// streams_at は、streams を最後に取得した時刻。synced_at は失敗した同期でも進むため、
+	// 取得した時刻が分からない一覧は消して、次の同期に任せる
+	`ALTER TABLE users ADD COLUMN streams_at INTEGER NOT NULL DEFAULT 0;
+	UPDATE users SET streams_at = synced_at WHERE sync_status IN ('ok', 'partial');
+	DELETE FROM streams WHERE user_id IN (SELECT id FROM users WHERE streams_at = 0);`,
 }
 
 type User struct {

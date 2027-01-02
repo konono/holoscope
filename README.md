@@ -125,6 +125,8 @@ loginctl enable-linger                # ログアウトした後も動かし続�
 YouTube の[規約](https://developers.google.com/youtube/terms/developer-policies)では、これらの数を30日を超えて保存することと、数を使ってチャンネルに順位を付けることが禁止されています。
 `YOUTUBE_STATS_DAYS` は、Google の審査で長期の保存が認められてから延ばします。延ばす前に消えた分は戻りません。
 
+利用を止めた人や同期の失敗が続く人の配信一覧は、更新できないまま22日たつと消します。期限の切れたログインの記録も、自動の同期の時に消します。
+
 #### バックアップと異常通知
 
 DB は1日1回、`BACKUP_DIR` (初期値は DB と同じ場所の `backups/`) に写しを作り、7日で消します。

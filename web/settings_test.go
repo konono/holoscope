@@ -325,6 +325,40 @@ func TestUpgradeToSeveralDestinations(t *testing.T) {
 	check(t, rows == 1, "sent notices should not be sent again")
 }
 
+// 取得した時刻が分からない配信一覧を、新しいものとして残さない
+func TestUpgradeDropsStreamsOfUnknownAge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	box, _ := NewBox(make([]byte, 32))
+	all := migrations
+	at := slices.IndexFunc(all, func(sql string) bool { return strings.Contains(sql, "streams_at") })
+	migrations = all[:at]
+	old, err := OpenStore(path, box)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1: 成功、2: 一部だけ成功、3: 失敗が続いている、4: 最初の同期の前に選び直した
+	for _, sql := range []string{
+		`INSERT INTO users (id, google_sub, email, refresh_token, created_at, sync_status, synced_at) VALUES
+			(1, 'a', 'a', x'00', 0, 'ok', 100), (2, 'b', 'b', x'00', 0, 'partial', 200),
+			(3, 'c', 'c', x'00', 0, 'error', 300), (4, 'd', 'd', x'00', 0, '', 0)`,
+		"INSERT INTO streams (user_id, video_id, title, start_at, live) SELECT id, 'v', 'T', 1, 0 FROM users"} {
+		if _, err := old.db.Exec(sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	s, err := OpenStore(path, box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var ages, kept string
+	s.db.QueryRow("SELECT group_concat(streams_at) FROM (SELECT streams_at FROM users ORDER BY id)").Scan(&ages)
+	s.db.QueryRow("SELECT group_concat(user_id) FROM (SELECT user_id FROM streams ORDER BY user_id)").Scan(&kept)
+	check(t, ages == "100,200,0,0" && kept == "1,2", "ages "+ages+", kept "+kept)
+}
+
 func TestOshi(t *testing.T) {
 	members, err := LoadMembers("../holoscope/members.toml")
 	if err != nil {

@@ -639,3 +639,45 @@ def test_numbers_are_kept_for_the_configured_days(world):
     assert rows('viewers') == rows('subscribers') == []
     left = world.db.execute('SELECT key, value FROM runner_state').fetchall()
     assert 'quota' in dict(left) and 'iewers' not in str(left) and 'subscribers' not in str(left)
+
+
+def test_data_that_is_no_longer_updated_is_deleted(world):
+    def left():
+        return [world.db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in (
+            'streams WHERE user_id = 1', "users WHERE id = 1 AND events <> '{}'", 'sessions')]
+
+    def clean(days):
+        with patch('web_runner.store.time.time', return_value=now + days * 86400):
+            world.run(resend=False)
+
+    now = arrow.utcnow().int_timestamp
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU)]
+    world.run(1)
+    world.db.executemany('INSERT INTO sessions VALUES (?, 1, ?)',
+                         [(b'a', now + 86400 * 2), (b'b', now + 86400 * 40)])
+    assert left() == [1, 1, 2]
+    # 利用を止めた人は、もう同期されない
+    world.db.execute('UPDATE users SET blocked = 1')
+    world.db.commit()
+    clean(0)
+    assert left() == [1, 1, 2]
+    clean(3)
+    assert left() == [1, 0, 1]
+    clean(21)
+    assert left() == [1, 0, 1]
+    clean(23)
+    assert left() == [0, 0, 1]
+
+
+def test_failing_syncs_do_not_keep_old_streams(world):
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU)]
+    world.run(1)
+    world.db.execute('UPDATE users SET streams_at = streams_at - 23 * 86400')
+    world.db.commit()
+    with patch.object(runner, 'sync_user', side_effect=RuntimeError('x')):
+        world.run(1)
+    assert world.db.execute('SELECT count(*) FROM streams').fetchone()[0] == 0
+    world.run(1)
+    assert world.db.execute('SELECT count(*) FROM streams').fetchone()[0] == 1
