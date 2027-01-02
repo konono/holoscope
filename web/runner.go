@@ -187,7 +187,7 @@ func (r *Runner) checkErrors(ctx context.Context, users int, since time.Time) er
 }
 
 func (r *Runner) run(ctx context.Context, ids []int64, fresh bool) error {
-	// 自動の同期では全員分の配信も記録するため、対象の人がいなくても動かす
+	// 自動の同期では全員分の配信と数値も記録するため、対象の人がいなくても動かす
 	if len(ids) == 0 && !fresh {
 		return nil
 	}

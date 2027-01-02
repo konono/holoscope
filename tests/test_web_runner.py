@@ -427,6 +427,7 @@ def test_holodule_failure_alerts_the_operator_once(world):
 
 def test_users_without_a_calendar_are_skipped(world):
     world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU)]
     world.db.execute("UPDATE users SET calendar_id = ''")
     world.run(1, 99)
     assert world.status(1) == ''
@@ -573,13 +574,63 @@ def test_every_broadcast_is_recorded(world, caplog):
     assert 'could not record' in caplog.text and 'secret' not in caplog.text
 
 
-def test_broadcasts_are_recorded_without_users(world):
+def test_everything_is_collected_without_users(world):
+    def everything():
+        rows = {t: sorted(map(tuple, world.db.execute(f'SELECT {c} FROM {t}'))) for t, c in {
+            'viewers': 'video_id, count', 'subscribers': 'channel_id, count',
+            'exact_times': 'video_id, started_at, ended_at', 'history': 'video_id, state'}.items()}
+        for table in rows:
+            world.db.execute(f'DELETE FROM {table}')
+        return rows, world.state('catalog')['streams'], world.state('quota')['units']
+
+    began = arrow.utcnow().shift(hours=-1).floor('second').isoformat()
     world.schedule = [listed(1, 1)]
+    world.videos = [video(vid(1), OKAYU, actualStartTime=began, concurrentViewers='1234'),
+                    video(vid(2), SUBARU)]
+    world.subscribers = {OKAYU: {'subscriberCount': '2000000'}}
     world.run()
     assert not world.db.execute('SELECT * FROM history').fetchall()  # 通知の送り直しでは記録しない
     world.run(resend=False)
+    rows, streams, units = everything()
+    assert all(rows.values()) and len(streams) == 2
+    # 利用者がいる時と同じものを、同じ消費量で取得する
+    for favorites in ((), (OKAYU,)):
+        world.db.execute("DELETE FROM runner_state WHERE key = 'quota'")
+        world.add_user(1, *favorites)
+        world.run(1)
+        assert everything() == (rows, streams, units)
+        world.db.execute('DELETE FROM users')
+    world.holodule = requests.ConnectionError()
+    with patch('holoscope.uploads.find_video_ids', return_value=[vid(1)]):
+        assert world.run(resend=False)  # 運営者に知らせて、代わりの方法で取得する
+    assert everything()[0]['viewers'] == rows['viewers']
+
+
+def test_holodule_failure_without_users_alerts_once(world):
+    """代わりの取得が1時間に1回でも、異常と復旧を繰り返し知らせない"""
+    world.schedule = [listed(1, 1)]
+    world.videos = [video(vid(1), OKAYU)]
+    world.holodule = requests.ConnectionError()
+    now = time.time()
+    sent = []
+    with patch('holoscope.uploads.find_video_ids', return_value=[vid(1)]) as search:
+        for quarter in range(6):
+            with patch('holoscope.health.time.time', return_value=now + quarter * 900):
+                sent += world.run(resend=False)
+    assert search.call_count == 2  # 0分と60分
+    assert len(sent) == 1 and '異常' in sent[0]
     assert world.db.execute('SELECT video_id FROM history').fetchall() == [(vid(1),)]
-    assert not world.youtube.calls
+    world.holodule = None
+    assert '復旧' in world.run(resend=False)[0]
+
+
+def test_failed_collection_is_reported_without_users(world, caplog):
+    world.schedule = [listed(1, 1)]
+    error = HttpError(SimpleNamespace(status=403, reason='secret'), b'')
+    with patch.object(FakeYoutube, 'channels', side_effect=error), pytest.raises(SystemExit):
+        world.run(resend=False)
+    assert world.db.execute('SELECT video_id FROM history').fetchall() == [(vid(1),)]
+    assert 'could not collect' in caplog.text and 'secret' not in caplog.text
 
 
 def test_late_answers_do_not_undo_the_history(world):
@@ -633,8 +684,9 @@ def test_numbers_are_kept_for_the_configured_days(world):
     run(later)
     assert [r[1] for r in rows('viewers')] == [now + 99 * 86400, now + later]
     assert all(r[2] > now + 70 * 86400 for r in rows('subscribers'))
-    # 新しく取得しなくなっても、どこにも残らない
-    with patch('web_runner.store.time.time', return_value=later + now + 30 * 86400):
+    # 新しく取得できなくなっても、どこにも残らない
+    with patch('web_runner.store.time.time', return_value=later + now + 30 * 86400), \
+            patch.object(FakeYoutube, 'channels', side_effect=OSError), pytest.raises(SystemExit):
         world.run(resend=False)
     assert rows('viewers') == rows('subscribers') == []
     left = world.db.execute('SELECT key, value FROM runner_state').fetchall()
@@ -662,6 +714,7 @@ def test_exact_times_are_refreshed_before_they_expire(world):
 
     # 一覧から消えて、利用者もいなくなった後でも、期限の前に取り直す。なくなった動画の時刻は消す
     world.db.execute('DELETE FROM users')
+    world.holodule = [vid(3)]
     world.videos[0]['liveStreamingDetails']['actualEndTime'] = arrow.get(ended).isoformat()
     del world.videos[1]
     run(19)
