@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,7 +18,8 @@ import (
 )
 
 const (
-	image         = "localhost/holoscope"
+	image         = "localhost/holoscope" // このサーバーで動かすもの。起動の設定が current を参照する
+	published     = "ghcr.io/konono/holoscope"
 	volume        = "holoscope-data"
 	appService    = "holoscope.service"
 	tunnelService = "holoscope-tunnel.service"
@@ -29,33 +31,28 @@ const (
 	stoppedFile = "moved"
 )
 
+var units = []string{"holoscope.container", "holoscope-data.volume", "holoscope.network", tunnelUnit}
+
 // server は、このプログラムを動かしているサーバー
 type server struct {
-	home, repo, settings, units, backups string
-	self                                 string // 更新する時に置き換える、このプログラムの場所
-	version, release                     string // このプログラムのバージョンと、最新のリリースを調べる URL
-	program                              string // DB を扱う時に動かすプログラム。ふだんは self と同じ
-	work                                 string // 一時ファイルを置く場所
-	keepWork                             bool   // 元に戻せなかった時は、直前のデータを残す
-	log                                  io.Writer
+	home, settings, units, backups string
+	self                           string // 更新する時に置き換える、このプログラムの場所
+	version, releases              string // このプログラムのバージョンと、最新のリリースを調べる URL
+	program                        string // DB を扱う時に動かすプログラム。ふだんは self と同じ
+	work                           string // 一時ファイルを置く場所
+	keepWork                       bool   // 元に戻せなかった時は、直前のデータを残す
+	log                            io.Writer
 }
 
 func newServer(home, self string, log io.Writer) *server {
 	// holoscope.container などが %h/.config を参照するため、XDG_CONFIG_HOME には従わない
-	return &server{home: home, self: self, program: self, log: log, version: currentVersion, release: latestRelease,
-		repo:     filepath.Join(home, "gitrepo", "holoscope"),
+	return &server{home: home, self: self, program: self, log: log, version: currentVersion, releases: latestRelease,
 		settings: filepath.Join(home, ".config", "holoscope"),
 		units:    filepath.Join(home, ".config", "containers", "systemd"),
 		backups:  filepath.Join(home, ".local", "share", "holoscope", "backups")}
 }
 
 func (s *server) say(format string, args ...any) { fmt.Fprintf(s.log, format+"\n", args...) }
-
-func (s *server) sayVersion(ctx context.Context, done string) error {
-	version, err := s.git(ctx, "log", "-1", "--format=%h %s")
-	s.say("%s: %s", done, version)
-	return err
-}
 
 func (s *server) setting(name string) string { return filepath.Join(s.settings, name) }
 
@@ -142,48 +139,17 @@ func lastLines(text string, n int) string {
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
-func (s *server) git(ctx context.Context, args ...string) (string, error) {
-	return s.output(ctx, "git", append([]string{"-C", s.repo}, args...)...)
-}
-
-func (s *server) isAncestor(ctx context.Context, old, new string) bool {
-	_, err := s.git(ctx, "merge-base", "--is-ancestor", old, new)
-	return err == nil
-}
-
 func (s *server) systemctl(ctx context.Context, verb string, services ...string) error {
 	_, err := s.output(ctx, "systemctl", append([]string{"--user", verb}, services...)...)
 	return err
 }
 
-// checkRepo は、ソースを切り替えてもよい状態かを確かめる
-func (s *server) checkRepo(ctx context.Context) error {
-	if !exists(filepath.Join(s.repo, ".git")) {
-		return fmt.Errorf("%s does not exist; get it with git clone first", s.repo)
-	}
-	branch, err := s.git(ctx, "branch", "--show-current")
-	if err != nil {
-		return err
-	}
-	if branch != "main" {
-		return fmt.Errorf("%s is not on the main branch", s.repo)
-	}
-	changed, err := s.git(ctx, "status", "--porcelain", "--untracked-files=no")
-	if err != nil {
-		return err
-	}
-	if changed != "" {
-		return fmt.Errorf("%s has uncommitted changes", s.repo)
-	}
-	return nil
-}
-
 // ready は、動かしてよいサーバーかを確かめる。移行で止めたものを誤って動かすと、通知が二重に届く
-func (s *server) ready(ctx context.Context) error {
+func (s *server) ready() error {
 	if exists(s.setting(stoppedFile)) {
 		return errors.New("this server was stopped with \"holoscopectl stop\"; run \"holoscopectl start\" to resume")
 	}
-	return s.checkRepo(ctx)
+	return nil
 }
 
 // running は、動いている holoscope のサービスを返す。一時的に足したものも含む
@@ -218,36 +184,72 @@ func (s *server) imageID(ctx context.Context, tag string) string {
 	return id
 }
 
-// build は、動いているものには触れずに、今のソースからイメージを作って確かめる
-func (s *server) build(ctx context.Context) error {
-	s.say("Building...")
-	version, err := s.git(ctx, "rev-parse", "--short", "HEAD")
+// appVersion は、今のアプリのバージョンを返す
+func (s *server) appVersion(ctx context.Context) (string, error) {
+	if s.imageID(ctx, "current") == "" {
+		return "not installed", nil
+	}
+	version, err := s.output(ctx, "podman", "image", "inspect", "-f", `{{index .Labels "org.opencontainers.image.version"}}`, image+":current")
+	return cmp.Or(version, "unknown"), err
+}
+
+// currentOrLatest は、今のアプリのバージョンを返す。まだないか、リリースされたものでなければ、最新のリリースのバージョンを返す。
+// リリースを始める前のイメージには、起動の設定が入っていない
+func (s *server) currentOrLatest(ctx context.Context) (string, error) {
+	version, err := s.appVersion(ctx)
+	if err != nil {
+		return "", err
+	}
+	if _, err := parseVersion(version); err == nil {
+		return version, nil
+	}
+	latest, err := s.latest(ctx)
+	return latest.version(), err
+}
+
+// prepare は、currentOrLatest のバージョンを起動できるようにする。今のイメージがそのバージョンなら、ダウンロードし直さない
+func (s *server) prepare(ctx context.Context, version string) error {
+	current, err := s.appVersion(ctx)
 	if err != nil {
 		return err
 	}
-	if _, err := s.output(ctx, "podman", "build", "--build-arg", "VERSION="+version, "-t", image+":new", s.repo); err != nil {
+	if current != version {
+		return s.prepareRelease(ctx, version)
+	}
+	return s.prepareImage(ctx, image+":current")
+}
+
+func (s *server) prepareRelease(ctx context.Context, version string) error {
+	s.say("Downloading...")
+	if _, err := s.output(ctx, "podman", "pull", "-q", published+":"+version); err != nil {
+		return err
+	}
+	return s.prepareImage(ctx, published+":"+version)
+}
+
+// prepareImage は、動いているものには触れずに、次に起動するイメージと、その起動の設定を用意する
+func (s *server) prepareImage(ctx context.Context, source string) error {
+	if _, err := s.output(ctx, "podman", "tag", source, image+":new"); err != nil {
 		return err
 	}
 	// /healthz では分からない、同期する側の問題を、切り替える前に見つける
-	_, err = s.output(ctx, "podman", "run", "--rm", "--pull", "never", "--network", "none",
-		"--entrypoint", "/app/.venv/bin/python", image+":new", "-c", "import web_runner.__main__")
-	return err
-}
-
-// checkoutAndBuild は、ソースを target に切り替えてビルドする。失敗したらソースを old に戻す。アプリはまだ止めない
-func (s *server) checkoutAndBuild(ctx context.Context, old, target string) error {
-	_, err := s.git(ctx, "reset", "-q", "--keep", target)
-	if err == nil {
-		err = s.build(ctx)
+	if _, err := s.output(ctx, "podman", "run", "--rm", "--pull", "never", "--network", "none",
+		"--entrypoint", "/app/.venv/bin/python", image+":new", "-c", "import web_runner.__main__"); err != nil {
+		return err
 	}
+	id, err := s.output(ctx, "podman", "create", "--pull", "never", "--network", "none", image+":new")
 	if err != nil {
-		_, back := s.git(context.WithoutCancel(ctx), "reset", "-q", "--keep", old)
-		return errors.Join(err, back)
+		return err
 	}
-	return nil
+	_, err = s.output(ctx, "podman", "cp", id+":/deploy", s.deployFiles())
+	_, removeErr := s.output(context.WithoutCancel(ctx), "podman", "rm", "-v", id)
+	return errors.Join(err, removeErr)
 }
 
-// closeTunnel は、tunnel.env を消したら公開をすぐに止める。後のビルドに失敗しても、止めたままにする
+// deployFiles は、次に起動するイメージから取り出した、起動の設定の場所
+func (s *server) deployFiles() string { return filepath.Join(s.work, "deploy") }
+
+// closeTunnel は、tunnel.env を消したら公開をすぐに止める。後の処理に失敗しても、止めたままにする
 func (s *server) closeTunnel(ctx context.Context) error {
 	unit := filepath.Join(s.units, tunnelUnit)
 	if exists(s.setting(tunnelEnv)) || !exists(unit) {
@@ -263,19 +265,20 @@ func (s *server) closeTunnel(ctx context.Context) error {
 	return s.systemctl(ctx, "daemon-reload")
 }
 
-// installUnits は、systemd に渡す定義を、今のソースと設定に合わせる。tunnel.env がなければトンネルは動かさない
+// installUnits は、systemd に渡す定義を、次に起動するイメージと設定に合わせる。tunnel.env がなければトンネルは動かさない
 func (s *server) installUnits(ctx context.Context) error {
 	if err := os.MkdirAll(s.units, 0o755); err != nil {
 		return err
 	}
-	names := []string{"holoscope.container", "holoscope-data.volume", "holoscope.network"}
-	if exists(s.setting(tunnelEnv)) {
-		names = append(names, tunnelUnit)
-	} else if err := os.RemoveAll(filepath.Join(s.units, tunnelUnit)); err != nil {
-		return err
+	names := slices.Clone(units)
+	if !exists(s.setting(tunnelEnv)) {
+		names = slices.DeleteFunc(names, func(name string) bool { return name == tunnelUnit })
+		if err := os.RemoveAll(filepath.Join(s.units, tunnelUnit)); err != nil {
+			return err
+		}
 	}
 	for _, name := range names {
-		body, err := os.ReadFile(filepath.Join(s.repo, "deploy_scripts", "web", "podman", name))
+		body, err := os.ReadFile(filepath.Join(s.deployFiles(), "podman", name))
 		if err != nil {
 			return err
 		}
@@ -288,7 +291,14 @@ func (s *server) installUnits(ctx context.Context) error {
 
 // copySettings は、設定を from のものに置き換える。from にないものは消す
 func (s *server) copySettings(from, to string) error {
-	for _, name := range []string{appEnv, tunnelEnv} {
+	return copyFiles(from, to, []string{appEnv, tunnelEnv})
+}
+
+func (s *server) copyUnits(from, to string) error { return copyFiles(from, to, units) }
+
+// copyFiles は、names のファイルを from のものに置き換える。from にないものは消す
+func copyFiles(from, to string, names []string) error {
+	for _, name := range names {
 		body, err := os.ReadFile(filepath.Join(from, name))
 		if errors.Is(err, os.ErrNotExist) {
 			if err := os.RemoveAll(filepath.Join(to, name)); err != nil {
@@ -308,23 +318,24 @@ func (s *server) copySettings(from, to string) error {
 
 // before は、止める前の状態。失敗した時に戻す
 type before struct {
-	commit   string
 	services []string
 	image    string
 	db       string // 直前のデータのコピー。データがなければ空
 	masked   bool
 }
 
-// replace は、アプリを止め、change を行い、build で作ったイメージで起動する。失敗したら、commit のバージョンと直前のデータに戻す
-func (s *server) replace(ctx context.Context, commit string, change func() error) error {
-	old := before{commit: commit, image: s.imageID(ctx, "current"), masked: s.masked(ctx)}
+// replace は、アプリを止め、change を行い、prepareImage で用意したイメージで起動する。失敗したら、前のバージョンと直前のデータに戻す
+func (s *server) replace(ctx context.Context, change func() error) error {
+	old := before{image: s.imageID(ctx, "current"), masked: s.masked(ctx)}
 	var err error
 	if old.services, err = s.running(ctx); err != nil {
-		return s.undoCheckout(ctx, commit, err)
+		return err
 	}
-	saved := filepath.Join(s.work, "settings")
-	if err := s.copySettings(s.settings, saved); err != nil {
-		return s.undoCheckout(ctx, commit, err)
+	if err := s.copySettings(s.settings, filepath.Join(s.work, "settings")); err != nil {
+		return err
+	}
+	if err := s.copyUnits(s.units, filepath.Join(s.work, "units")); err != nil {
+		return err
 	}
 	s.say("Stopping...")
 	// ここから先は、データを確かめるまで、前と同じ状態だと言える
@@ -361,12 +372,7 @@ func (s *server) replace(ctx context.Context, commit string, change func() error
 	return s.recover(context.WithoutCancel(ctx), old, hadData, err)
 }
 
-func (s *server) undoCheckout(ctx context.Context, commit string, problem error) error {
-	_, err := s.git(context.WithoutCancel(ctx), "reset", "-q", "--keep", commit)
-	return errors.Join(problem, err)
-}
-
-// launch は、build で作ったイメージに切り替えて起動する。others は、止める前に動いていたサービス
+// launch は、prepareImage で用意したイメージに切り替えて起動する。others は、止める前に動いていたサービス
 func (s *server) launch(ctx context.Context, others []string) error {
 	s.say("Starting...")
 	if _, err := s.output(ctx, "podman", "tag", image+":new", image+":current"); err != nil {
@@ -423,8 +429,6 @@ func (s *server) recover(ctx context.Context, old before, hadData bool, problem 
 	if old.masked || fresh {
 		try(s.systemctl(ctx, "mask", appService, tunnelService))
 	}
-	_, err = s.git(ctx, "reset", "-q", "--keep", old.commit)
-	try(err)
 	if saved := filepath.Join(s.work, "settings"); exists(filepath.Join(saved, appEnv)) {
 		try(s.copySettings(saved, s.settings))
 	}
@@ -435,7 +439,11 @@ func (s *server) recover(ctx context.Context, old before, hadData bool, problem 
 		_, err := s.output(ctx, "podman", "tag", old.image, image+":current")
 		try(err)
 	}
-	try(s.installUnits(ctx))
+	// 前の定義がない時は、新しいものを残す。上で mask しているので起動しない
+	if saved := filepath.Join(s.work, "units"); exists(filepath.Join(saved, "holoscope.container")) {
+		try(s.copyUnits(saved, s.units))
+	}
+	try(s.systemctl(ctx, "daemon-reload"))
 	if err := errors.Join(errs...); err != nil {
 		return lost(err)
 	}

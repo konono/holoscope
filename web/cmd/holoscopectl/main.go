@@ -17,11 +17,11 @@ import (
 const usage = `Usage: holoscopectl <command>
 
   setup            Create the settings file. Run once, before the first deploy
-  deploy           Build the current version and start it. Run after changing the settings
+  deploy           Start the app. Run after changing the settings
   status           Show the version, containers and number of users
   backup           Save a backup of the data and settings on this server
-  upgrade          Upgrade the app to the latest main on GitHub, then run self-update
-  self-update      Update holoscopectl to the latest release. The app keeps running
+  upgrade          Upgrade the app and holoscopectl to the latest release on GitHub
+  self-update      Upgrade only holoscopectl. The app keeps running
   restore <file>   Restore the data from a backup. --settings also restores settings and secrets
   rollback <file>  Go back to the app version and data of a backup, after a bad upgrade
   stop             Save a last backup and stop, even across reboots. For moving to another server
@@ -133,15 +133,13 @@ func (c *ctl) run(ctx context.Context, args []string) error {
 	case "backup":
 		return c.backup(ctx, stream)
 	case "upgrade":
-		if err := c.upgrade(ctx); err != nil {
+		return c.upgrade(ctx)
+	case "self-update":
+		latest, err := c.latest(ctx)
+		if err != nil {
 			return err
 		}
-		if err := c.selfUpdate(ctx); err != nil {
-			return fmt.Errorf("the app is up to date, but holoscopectl could not be updated: %w", err)
-		}
-		return nil
-	case "self-update":
-		return c.selfUpdate(ctx)
+		return c.selfUpdate(ctx, latest)
 	case "restore":
 		return c.restore(ctx, rest[0], withSettings)
 	case "rollback":

@@ -80,19 +80,18 @@ SQLite を使うため、同時に動かすコンテナは1つだけにしてく
 | 環境 | 使うファイル (`deploy_scripts/web/`) | 起動 |
 |---|---|---|
 | Podman + systemd (RHEL、Fedora など。Podman 5 以降) | `podman/` | `holoscopectl deploy` (下記) |
-| Docker Compose | `compose.yaml` | `docker compose up -d --build` |
-| Kubernetes | `kubernetes.yaml` | イメージをレジストリに置き、`kubectl apply -f kubernetes.yaml` |
+| Docker Compose | `compose.yaml` | `docker compose up -d` |
+| Kubernetes | `kubernetes.yaml` | `kubectl apply -f kubernetes.yaml` |
 
-Podman の場合は、サーバーの上で `holoscopectl` を使います。root ではないユーザーでログインし、`git` と Podman を入れておきます。最初に、次を実行します。
+Podman の場合は、サーバーの上で `holoscopectl` を使います。root ではないユーザーでログインし、Podman を入れておきます。最初に、次を実行します。
 
 ```
-git clone https://github.com/konono/holoscope ~/gitrepo/holoscope
 mkdir -p ~/.local/bin
 # holoscopectl をインストールする。CPU が x86_64 なら arm64 を amd64 に変える
 curl -fsSL https://github.com/konono/holoscope/releases/latest/download/holoscopectl_linux_arm64.tar.gz | tar xz -C ~/.local/bin holoscopectl
 loginctl enable-linger                                          # ログアウトした後も実行し続ける
 holoscopectl setup                                              # ~/.config/holoscope/holoscope.env を作る。値を書く
-holoscopectl deploy                                             # ビルドして起動する
+holoscopectl deploy                                             # 最新のバージョンをダウンロードして起動する
 ```
 
 起動した後は次のコマンドを使います。別のマシンからは `ssh <サーバー> holoscopectl status` のように実行できます。
@@ -101,8 +100,8 @@ holoscopectl deploy                                             # ビルドし�
 holoscopectl status            # バージョン、動いているコンテナ、利用者の数を表示する
 holoscopectl deploy            # 設定を変えた後に、再起動する
 holoscopectl backup            # データと設定をバックアップする
-holoscopectl upgrade           # main の最新バージョンに更新する。holoscopectl も更新する
-holoscopectl self-update       # holoscopectl だけを、最新のリリースに更新する。アプリは止まらない
+holoscopectl upgrade           # アプリと holoscopectl を、最新のリリースに更新する
+holoscopectl self-update       # holoscopectl だけを更新する。アプリは止まらない
 holoscopectl restore <file>    # データをバックアップの内容に戻す。--settings で設定と秘密情報も戻す
 holoscopectl rollback <file>   # アプリのバージョンとデータを、バックアップを作った時点に戻す
 ```
@@ -119,8 +118,7 @@ holoscopectl rollback <file>   # アプリのバージョンとデータを、�
 | アプリの設定 | `~/.config/holoscope/holoscope.env` | `holoscopectl setup` がひな形を作る。値は自分で書く |
 | Cloudflare Tunnel の設定 (使う場合だけ) | `~/.config/holoscope/tunnel.env` | `TUNNEL_TOKEN=...` の1行を自分で書く。トークンの取得方法は下の「Cloudflare Tunnel」 |
 | データ (DB) | Podman のボリューム `holoscope-data` | アプリが作る |
-| ソースコード | `~/gitrepo/holoscope` | `git clone` で取得し、`upgrade` が更新する |
-| バックアップ (設定、データ、commit の番号) | `~/.local/share/holoscope/backups/` | `holoscopectl` が作る |
+| バックアップ (設定、データ、アプリのバージョン) | `~/.local/share/holoscope/backups/` | `holoscopectl` が作る |
 
 `holoscope.env` には次の値を書きます。すべての項目の説明はファイルの中にあります。
 
@@ -154,7 +152,7 @@ ssh <移行先> holoscopectl restore --settings backup.tar.gz
 
 `stop` で停止した holoscope は、サーバーを再起動しても起動しません。再開するには、移行先を停止してから `holoscopectl start` を実行します。両方を動かすと、通知が二重に届きます。
 
-アプリのバージョンは commit で、DB のスキーマは別のバージョン番号で管理しています。更新後の最初の起動時に、アプリが未適用のマイグレーションを順に実行します。古いバージョンのアプリは新しいスキーマの DB では起動しないので、更新前に戻す時は、`upgrade` が最後に表示する `rollback` のコマンドを使います (更新後に増えたデータは失われます)。
+アプリのバージョンと DB のスキーマのバージョンは、別の番号で管理しています。更新後の最初の起動時に、アプリが未適用のマイグレーションを順に実行します。古いバージョンのアプリは新しいスキーマの DB では起動しないので、更新前に戻す時は、`upgrade` が最後に表示する `rollback` のコマンドを使います (更新後に増えたデータは失われます)。
 
 `mise run web-image` で、ローカルでイメージをビルドして動作を確かめられます。
 
@@ -167,7 +165,7 @@ ssh <移行先> holoscopectl restore --settings backup.tar.gz
 3. 同じトンネルの Routes タブで Add route > Published application を選び、公開するドメインと、Service URL に `http://holoscope:8080` を入力する
 4. トークンをサーバーに置いて起動する
    - Podman: `~/.config/holoscope/tunnel.env` に `TUNNEL_TOKEN=<トークン>` と書き、`chmod 600` で自分だけが読めるようにしてから `holoscopectl deploy` を実行する
-   - Compose: `deploy_scripts/web/.env` に書き、`docker compose --profile tunnel up -d --build` を実行する
+   - Compose: `deploy_scripts/web/.env` に書き、`docker compose --profile tunnel up -d` を実行する
 5. Google Cloud の OAuth クライアントに、`<BASE_URL>/auth/callback` を登録する
 
 `TUNNEL_TOKEN` を知っている人は、このトンネルを動かせます。リポジトリに入れたり、他人に渡したりしないでください。

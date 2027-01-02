@@ -9,7 +9,11 @@
     ".": {
       "package-name": "holoscope",
       "initial-version": "0.1.0",
-      "extra-files": [{ "type": "generic", "path": "web/cmd/holoscopectl/version.go" }]
+      "extra-files": [
+        { "type": "generic", "path": "web/cmd/holoscopectl/version.go" },
+        { "type": "generic", "path": "deploy_scripts/web/compose.yaml" },
+        { "type": "generic", "path": "deploy_scripts/web/kubernetes.yaml" }
+      ]
     }
   }
 }

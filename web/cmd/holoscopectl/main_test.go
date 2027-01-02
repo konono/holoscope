@@ -23,10 +23,10 @@ import (
 	"time"
 )
 
-// github は、サーバーが取り込む元のリポジトリ
+// github は、リリースの公開元
 type github struct {
 	t     *testing.T
-	dir   string
+	dir   string            // 公開したイメージ
 	pages map[string]string // holoscopectl のリリース。場所と内容
 	url   string
 }
@@ -41,7 +41,7 @@ type host struct {
 func newGitHub(t *testing.T) *github {
 	t.Helper()
 	t.Parallel()
-	g := &github{t: t, dir: filepath.Join(t.TempDir(), "origin"), pages: map[string]string{}}
+	g := &github{t: t, dir: t.TempDir(), pages: map[string]string{}}
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if page, ok := g.pages[r.URL.Path]; ok {
 			io.WriteString(w, page)
@@ -52,34 +52,26 @@ func newGitHub(t *testing.T) *github {
 	t.Cleanup(web.Close)
 	g.url = web.URL
 	g.publish("0.1.0")
-	git(t, ".", "init", "-q", "-b", "main", g.dir)
-	if err := os.CopyFS(filepath.Join(g.dir, "deploy_scripts", "web"), os.DirFS("../../../deploy_scripts/web")); err != nil {
-		t.Fatal(err)
-	}
-	g.commit("first")
 	return g
 }
 
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
-
-// commit は、main に新しいバージョンを足す。files は空のファイルとして加える
-func (g *github) commit(title string, files ...string) {
+// publish は、新しいバージョンをリリースする。problems は、fakePodman が失敗する理由
+func (g *github) publish(version string, problems ...string) {
 	g.t.Helper()
-	for _, name := range files {
-		write(g.t, filepath.Join(g.dir, name), "")
+	deploy := filepath.Join(g.dir, version, "deploy")
+	if err := errors.Join(os.RemoveAll(deploy), os.CopyFS(deploy, os.DirFS("../../../deploy_scripts/web"))); err != nil {
+		g.t.Fatal(err)
 	}
-	git(g.t, g.dir, "add", "-A")
-	git(g.t, g.dir, "commit", "-q", "--allow-empty", "-m", title)
-}
-
-// publish は、holoscopectl の新しいバージョンをリリースする
-func (g *github) publish(version string) {
-	g.t.Helper()
+	// 起動の設定が、どのバージョンのものか分かるようにする
+	unit := filepath.Join(deploy, "podman", "holoscope.container")
+	body, err := os.ReadFile(unit)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	write(g.t, unit, string(body)+"# "+version)
+	for _, problem := range problems {
+		write(g.t, filepath.Join(g.dir, version, problem), "")
+	}
 	g.publishFile(version, program(version))
 }
 
@@ -101,19 +93,21 @@ func (g *github) publishFile(version, body string) {
 	name := "holoscopectl_linux_" + runtime.GOARCH + ".tar.gz"
 	g.pages["/"+name] = archive.String()
 	g.pages["/checksums.txt"] = fmt.Sprintf("%x  other.tar.gz\n%x  %s\n", sha256.Sum256(nil), sha256.Sum256(archive.Bytes()), name)
-	g.pages["/latest"] = fmt.Sprintf(`{"tag_name": "v%s", "assets": [{"name": %q, "browser_download_url": %q}, {"name": "checksums.txt", "browser_download_url": %q}]}`,
+	g.pages["/latest"] = fmt.Sprintf(`{"tag_name": "v%s", "html_url": "https://example.com/releases", "assets": [{"name": %q, "browser_download_url": %q}, {"name": "checksums.txt", "browser_download_url": %q}]}`,
 		version, name, g.url+"/"+name, g.url+"/checksums.txt")
 }
 
-// empty は、ソースだけを取得したサーバーを作る
+// empty は、holoscopectl だけを入れたサーバーを作る
 func (g *github) empty() *host {
 	g.t.Helper()
 	h := &host{t: g.t}
 	home := g.t.TempDir()
 	h.ctl = &ctl{server: newServer(home, filepath.Join(home, "holoscopectl"), &h.log), yes: true, in: strings.NewReader(""), out: &h.out}
-	h.program, h.version, h.release = helper, "0.1.0", g.url+"/latest"
+	h.program, h.version, h.releases = helper, "0.1.0", g.url+"/latest"
 	write(g.t, h.self, "ctl old")
-	git(g.t, ".", "clone", "-q", g.dir, h.repo)
+	if err := os.Symlink(g.dir, h.file("registry")); err != nil {
+		g.t.Fatal(err)
+	}
 	return h
 }
 
@@ -219,15 +213,13 @@ func names(t *testing.T, dir string) string {
 	return strings.Join(list, " ")
 }
 
-// state は、動いているサービス、ソースのバージョン、イメージのバージョン、鍵、利用者を1行で返す
+// state は、動いているサービス、イメージと起動の設定のバージョン、鍵、利用者を1行で返す
 func (h *host) state() string {
 	h.t.Helper()
-	version, err := h.git(context.Background(), "log", "-1", "--format=%s")
-	if err != nil {
-		h.t.Fatal(err)
-	}
+	unit, _ := os.ReadFile(filepath.Join(h.units, "holoscope.container"))
+	_, version, _ := strings.Cut(string(unit), "\n# 0")
 	running, _ := os.ReadFile(h.file("images", "current"))
-	return fmt.Sprintf("%s / %s / %s / %s / %s", names(h.t, h.file("active")), version, running,
+	return fmt.Sprintf("%s / 0%s / %s / %s / %s", names(h.t, h.file("active")), version, running,
 		readSetting(h.setting(appEnv), "ENCRYPTION_KEY"), h.sql("SELECT name FROM users"))
 }
 
@@ -277,7 +269,7 @@ func TestBackupAndRestore(t *testing.T) {
 	}
 	h.sql("UPDATE users SET name = 'changed'")
 	h.must("restore", saved[1])
-	h.expect(both + " / first / first / a / subaru")
+	h.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
 
 	// 標準出力には、バックアップだけを書く
 	h.log.Reset()
@@ -294,12 +286,12 @@ func TestBackupAndRestore(t *testing.T) {
 	count := len(h.saved())
 	h.sql("UPDATE users SET name = 'changed'")
 	h.must("restore", sent)
-	h.expect(both + " / first / first / a / subaru")
+	h.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
 	if len(h.saved()) != count+1 { // 戻す前のバックアップが増える
 		t.Errorf("backups = %v", h.saved())
 	}
 	h.must("status")
-	if got := h.out.String(); !strings.Contains(got, "users: 1, stream records: 0, DB schema version: 16") || !strings.Contains(got, "first") {
+	if got := h.out.String(); !strings.Contains(got, "users: 1, stream records: 0, DB schema version: 16") || !strings.Contains(got, "0.1.0") {
 		t.Errorf("status = %s", got)
 	}
 }
@@ -344,7 +336,7 @@ func TestBackupSurvivesALostConnection(t *testing.T) {
 			}
 			h.sql("UPDATE users SET name = 'changed'")
 			h.must("restore", h.saved()[0])
-			h.expect(both + " / first / first / a / subaru")
+			h.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
 		})
 	}
 }
@@ -375,6 +367,7 @@ func TestSetupAndDeploy(t *testing.T) {
 	write(t, h.file("crash-once"), "") // 設定の誤りなどで、最初は起動できない
 	h.fails("the last log line", "deploy")
 	expect("")
+	h.fails("not running", "stop")
 	h.must("deploy")
 	expect("holoscope")
 	// トンネルは、設定を置けば動き、消せば止まる
@@ -382,10 +375,10 @@ func TestSetupAndDeploy(t *testing.T) {
 	h.must("deploy")
 	expect(both)
 	remove(t, h.setting(tunnelEnv))
-	// ビルドできなくても、公開は先に停止する
-	broken := filepath.Join(h.repo, "broken")
+	// 起動できないイメージでも、公開は先に停止する
+	broken := h.file("bad-image")
 	write(t, broken, "")
-	h.fails("cannot build", "deploy")
+	h.fails("cannot import", "deploy")
 	expect("holoscope")
 	if exists(filepath.Join(h.units, tunnelUnit)) {
 		t.Error("the tunnel would start again after a reboot")
@@ -434,9 +427,9 @@ func TestRestoreChecksTheBackupFirst(t *testing.T) {
 		t.Error("saved a backup for a broken one")
 	}
 	b.must("restore", "--settings", saved)
-	b.expect(both + " / first / first / a / subaru")
+	b.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
 
-	g.commit("second")
+	g.publish("0.2.0")
 	a.must("upgrade")
 	a.must("backup")
 	files := a.saved()
@@ -450,16 +443,15 @@ func TestUpgrade(t *testing.T) {
 	write(t, filepath.Join(h.units, "holoscope-collect.container"), "")
 	write(t, h.file("active", "holoscope-collect.service"), "")
 	h.must("upgrade")
-	if !strings.Contains(h.log.String(), "up to date") || len(h.saved()) != 0 {
+	if !strings.Contains(h.log.String(), "holoscope 0.1.0 is already the latest") || len(h.saved()) != 0 {
 		t.Errorf("log = %s", h.log.String())
 	}
-	g.commit("second")
 	g.publish("0.2.0")
 	h.yes = false
 	h.fails("cancelled", "upgrade")
 	h.in = strings.NewReader("y\n")
 	h.must("upgrade")
-	h.expect("holoscope holoscope-collect holoscope-tunnel / second / second / a / subaru")
+	h.expect("holoscope holoscope-collect holoscope-tunnel / 0.2.0 / 0.2.0 / a / subaru")
 	if len(h.saved()) != 1 {
 		t.Error("did not save a backup")
 	}
@@ -508,34 +500,62 @@ func TestSelfUpdate(t *testing.T) {
 	expect("ctl old")
 
 	g.publish("0.10.0")
-	g.commit("second")
 	h.must("self-update")
 	expect(program("0.10.0"))
-	h.expect(both + " / first / first / a / subaru")
+	h.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
 
 	// アプリを更新した後に失敗しても、アプリは新しいまま動かす
-	g.pages["/latest"] = "broken"
+	g.publish("0.12.0")
+	g.publishFile("0.12.0", "not a program")
 	h.fails("the app is up to date", "upgrade")
-	h.expect(both + " / second / second / a / subaru")
+	h.expect(both + " / 0.12.0 / 0.12.0 / a / subaru")
 }
 
-// 最初のリリースの前でも、アプリは更新できる
-func TestUpgradeBeforeTheFirstRelease(t *testing.T) {
+// リリースを始める前のアプリは、設定の反映や復元の時にも、最新のリリースに変わる
+func TestMovesToAReleaseFromAnUnreleasedVersion(t *testing.T) {
 	g := newGitHub(t)
 	h := g.server("a", "subaru")
-	h.version = "0.0.0"
-	delete(g.pages, "/latest")
-	g.commit("second")
-	for _, command := range []string{"self-update", "upgrade", "upgrade"} { // 最後は、アプリが最新の時
-		h.must(command)
-		if !strings.Contains(h.log.String(), "no release yet") {
-			t.Errorf("%s: log = %s", command, h.log.String())
+	h.must("backup")
+	for _, args := range [][]string{{"deploy"}, {"restore", h.saved()[0]}} {
+		write(t, h.file("images", "current"), "abc1234")
+		h.must("status")
+		if !regexp.MustCompile(`Version: +unknown\n`).MatchString(h.out.String()) {
+			t.Errorf("status = %s", h.out.String())
+		}
+		h.must(args...)
+		h.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
+	}
+	// 失敗したら、リリース前のイメージに戻す
+	write(t, h.file("images", "current"), "abc1234")
+	write(t, h.file("crash-once"), "")
+	h.fails("Went back to the previous version and data", "deploy")
+	h.expect(both + " / 0.1.0 / abc1234 / a / subaru")
+}
+
+// リリースを始める前に、サーバーでビルドしたアプリからも更新できる
+func TestUpgradeFromAnUnreleasedVersion(t *testing.T) {
+	g := newGitHub(t)
+	h := g.server("a", "subaru")
+	write(t, h.file("images", "current"), "abc1234")
+	h.must("upgrade")
+	h.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
+	if strings.Contains(h.log.String(), "rollback") {
+		t.Errorf("log = %s", h.log.String())
+	}
+	saved := h.saved()[0]
+	h.fails("before holoscope had releases", "rollback", saved)
+
+	// その時のバックアップは、バージョンのファイルの名前が違う
+	old, dir := filepath.Join(t.TempDir(), "old.tar.gz"), t.TempDir()
+	for _, args := range [][]string{{"tar", "xzf", saved, "-C", dir}, {"mv", filepath.Join(dir, versionFile), filepath.Join(dir, commitFile)}, {"tar", "czf", old, "-C", dir, "."}} {
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
 		}
 	}
-	h.expect(both + " / second / second / a / subaru")
-	if body, _ := os.ReadFile(h.self); string(body) != "ctl old" {
-		t.Errorf("holoscopectl = %s", body)
-	}
+	h.fails("before holoscope had releases", "rollback", old)
+	h.sql("UPDATE users SET name = 'okayu'")
+	h.must("restore", old)
+	h.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
 }
 
 func TestFailedUpgradeGoesBack(t *testing.T) {
@@ -544,16 +564,15 @@ func TestFailedUpgradeGoesBack(t *testing.T) {
 			g := newGitHub(t)
 			h := g.server("a", "subaru")
 			want := h.state()
-			g.commit("second", problem)
+			g.publish("0.2.0", problem)
 			h.fails("", "upgrade")
 			h.expect(want)
 			if body, _ := os.ReadFile(h.self); string(body) != "ctl old" {
 				t.Errorf("holoscopectl = %s", body)
 			}
-			remove(t, filepath.Join(g.dir, problem))
-			g.commit("third")
+			g.publish("0.3.0")
 			h.must("upgrade")
-			h.expect(both + " / third / third / a / subaru")
+			h.expect(both + " / 0.3.0 / 0.3.0 / a / subaru")
 		})
 	}
 }
@@ -563,7 +582,7 @@ func TestInterruptedUpgradeGoesBack(t *testing.T) {
 	g := newGitHub(t)
 	h := g.server("a", "subaru")
 	want := h.state()
-	g.commit("second")
+	g.publish("0.2.0")
 	write(t, h.file("hang-once"), "")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -582,7 +601,7 @@ func TestInterruptedUpgradeGoesBack(t *testing.T) {
 func TestKeepsTheDataWhenItCannotGoBack(t *testing.T) {
 	g := newGitHub(t)
 	h := g.server("a", "subaru")
-	g.commit("second")
+	g.publish("0.2.0")
 	write(t, h.file("stuck-after-start"), "")
 	err := h.run("upgrade")
 	if err == nil || !strings.Contains(err.Error(), h.work) {
@@ -598,7 +617,7 @@ func TestRollback(t *testing.T) {
 	g := newGitHub(t)
 	h := g.server("a", "subaru")
 	before := h.state()
-	g.commit("second")
+	g.publish("0.2.0")
 	h.must("upgrade")
 	saved := h.saved()[0]
 	if !strings.Contains(h.log.String(), "holoscopectl rollback "+saved) {
@@ -607,9 +626,9 @@ func TestRollback(t *testing.T) {
 	h.sql("UPDATE users SET name = 'okayu'; ALTER TABLE users ADD COLUMN extra") // 新しいバージョンが、DB のスキーマを変えた
 	after := h.state()
 
-	broken := filepath.Join(h.repo, "broken")
+	broken := filepath.Join(g.dir, "0.1.0", "broken")
 	write(t, broken, "")
-	h.fails("cannot build", "rollback", saved)
+	h.fails("cannot download", "rollback", saved)
 	h.expect(after)
 	remove(t, broken)
 	write(t, h.file("crash-once"), "")
@@ -625,7 +644,7 @@ func TestRollback(t *testing.T) {
 		t.Errorf("columns = %s", got)
 	}
 	h.must("upgrade") // もう一度更新できる
-	h.expect(strings.ReplaceAll(before, "first", "second"))
+	h.expect(strings.ReplaceAll(before, "0.1.0", "0.2.0"))
 }
 
 func TestMoveToAnotherServer(t *testing.T) {
@@ -634,17 +653,17 @@ func TestMoveToAnotherServer(t *testing.T) {
 	a.must("stop", "-")
 	sent := filepath.Join(t.TempDir(), "sent.tar.gz")
 	write(t, sent, a.out.String())
-	a.expect(" / first / first / a / subaru")
+	a.expect(" / 0.1.0 / 0.1.0 / a / subaru")
 	if got := names(t, a.file("masked")); got != both || len(a.saved()) != 1 {
 		t.Errorf("masked = %s, backups = %v", got, a.saved())
 	}
 	b.must("restore", "--settings", sent)
-	b.expect(both + " / first / first / a / subaru")
+	b.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
 	if got := b.sql("SELECT count(*) FROM viewers"); got != "2" { // 期限が近い数値も移す
 		t.Errorf("moved numbers = %s", got)
 	}
 	// 誤って動かすと、通知が二重に届く
-	g.commit("second")
+	g.publish("0.2.0")
 	stopped := a.state()
 	a.fails("start", "deploy")
 	a.fails("start", "upgrade")
@@ -655,7 +674,7 @@ func TestMoveToAnotherServer(t *testing.T) {
 		t.Errorf("status = %s", a.out.String())
 	}
 	a.must("start")
-	a.expect(both + " / first / first / a / subaru")
+	a.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
 	a.fails("was not stopped", "start")
 
 	// 停止したサーバーに、移行先から戻せる
@@ -663,7 +682,7 @@ func TestMoveToAnotherServer(t *testing.T) {
 	b.sql("UPDATE users SET name = 'korone'")
 	b.must("stop")
 	a.must("restore", "--settings", b.saved()[len(b.saved())-1])
-	a.expect(both + " / first / first / a / korone")
+	a.expect(both + " / 0.1.0 / 0.1.0 / a / korone")
 	a.fails("was not stopped", "start")
 }
 
@@ -702,7 +721,7 @@ func TestFailedRestoreToANewServer(t *testing.T) {
 			a.must("stop")
 			switch has {
 			case "image": // 前に起動できなかったサーバー
-				write(t, b.file("images", "current"), "zero")
+				write(t, b.file("images", "current"), "0.1.0")
 			case "data":
 				b.sql("CREATE TABLE users (name TEXT); INSERT INTO users VALUES ('okayu')")
 				write(t, b.setting(appEnv), "ENCRYPTION_KEY=old\n")
@@ -718,7 +737,7 @@ func TestFailedRestoreToANewServer(t *testing.T) {
 				}
 			}
 			b.must("restore", "--settings", a.saved()[0]) // 直してから、もう一度やり直せる
-			b.expect(both + " / first / first / a / subaru")
+			b.expect(both + " / 0.1.0 / 0.1.0 / a / subaru")
 		})
 	}
 }

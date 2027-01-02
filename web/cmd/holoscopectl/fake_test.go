@@ -63,23 +63,29 @@ func runTests(m *testing.M) int {
 	return m.Run()
 }
 
-// fakePodman は、イメージの代わりに、ビルドした commit を images/<タグ> に書く
+// fakePodman は、イメージの代わりに、そのバージョンを images/<名前> に書く。公開されたイメージは registry/<バージョン> にある
 func fakePodman(home string, args []string) error {
 	images, data := filepath.Join(home, "images"), filepath.Join(home, "volume")
 	if err := os.MkdirAll(images, 0o755); err != nil {
 		return err
 	}
+	file := func(ref string) string {
+		return filepath.Join(images, strings.ReplaceAll(strings.TrimPrefix(ref, image+":"), "/", "_"))
+	}
 	find := func(ref string) (string, error) {
-		if tag, ok := strings.CutPrefix(ref, image+":"); ok {
-			id, err := os.ReadFile(filepath.Join(images, tag))
-			return string(id), err
+		if !strings.Contains(ref, ":") {
+			return ref, nil
 		}
-		return ref, nil
+		id, err := os.ReadFile(file(ref))
+		return string(id), err
 	}
 	last := args[len(args)-1]
 	switch args[0] {
 	case "image":
 		id, err := find(last)
+		if strings.Contains(strings.Join(args, " "), ".Labels") && !exists(filepath.Join(home, "registry", id)) {
+			id = "" // サーバーでビルドした古いイメージには、バージョンも起動の設定も入っていない
+		}
 		fmt.Println(id)
 		return err
 	case "volume":
@@ -96,24 +102,29 @@ func fakePodman(home string, args []string) error {
 		cmd := exec.Command(args[1], args[2:]...)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		return cmd.Run()
-	case "build":
-		if exists(filepath.Join(last, "broken")) {
-			return errors.New("cannot build")
+	case "pull":
+		version := strings.TrimPrefix(last, published+":")
+		if from := filepath.Join(home, "registry", version); !exists(from) || exists(filepath.Join(from, "broken")) {
+			return errors.New("cannot download")
 		}
-		out, err := exec.Command("git", "-C", last, "log", "-1", "--format=%s").Output()
-		if err != nil {
-			return err
-		}
-		title := strings.TrimSpace(string(out))
-		if exists(filepath.Join(last, "crash")) {
-			title += " crash"
-		}
-		return os.WriteFile(filepath.Join(images, "new"), []byte(title), 0o644)
+		return os.WriteFile(file(last), []byte(version), 0o644)
+	case "create":
+		id, err := find(last)
+		fmt.Println(id)
+		return err
+	case "cp":
+		version, _, _ := strings.Cut(args[1], ":")
+		return os.CopyFS(last, os.DirFS(filepath.Join(home, "registry", version, "deploy")))
+	case "rm":
+		return nil
 	case "run":
 		if i := slices.IndexFunc(args, func(arg string) bool { return strings.HasPrefix(arg, image) }); i < 0 {
 			return errors.New("no image")
 		} else if _, err := find(args[i]); err != nil {
 			return err
+		}
+		if slices.Contains(args, "import web_runner.__main__") && exists(filepath.Join(home, "bad-image")) {
+			return errors.New("cannot import")
 		}
 		if slices.Contains(args, volume+":/data") {
 			return os.MkdirAll(data, 0o755)
@@ -124,9 +135,9 @@ func fakePodman(home string, args []string) error {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(images, strings.TrimPrefix(last, image+":")), []byte(id), 0o644)
+		return os.WriteFile(file(last), []byte(id), 0o644)
 	case "untag":
-		return os.Remove(filepath.Join(images, strings.TrimPrefix(last, image+":")))
+		return os.Remove(file(last))
 	case "ps":
 		files, err := os.ReadDir(filepath.Join(home, "active"))
 		for _, f := range files {
@@ -204,7 +215,7 @@ func fakeStart(home, unit string) error {
 		return err
 	}
 	if unit == appService {
-		if strings.HasSuffix(string(version), " crash") || os.Remove(filepath.Join(home, "crash-once")) == nil {
+		if exists(filepath.Join(home, "registry", string(version), "crash")) || os.Remove(filepath.Join(home, "crash-once")) == nil {
 			return errors.New("crashed")
 		}
 		if os.Rename(filepath.Join(home, "hang-once"), filepath.Join(home, "hanging")) == nil {
