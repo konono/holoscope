@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/konono/holoscope/compare/v0.1.0...v0.2.0) (2027-01-02)
+
+
+### Features
+
+* download the released image instead of building on the server ([efcd96b](https://github.com/konono/holoscope/commit/efcd96b0f3e8dfeab6b606bdeec889f44bdc2afe))
+
 ## 0.1.0 (2027-01-02)
 
 
