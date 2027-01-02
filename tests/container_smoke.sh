@@ -24,6 +24,8 @@ curl -fsS "$url/policy" | grep プライバシーポリシー >/dev/null
 # shellcheck disable=SC2016 # コンテナの中で展開する
 $engine exec "$name" sh -c 'test "$(id -u)" = 10001 && ls /data/backups/*.db && ! touch /app/x 2>/dev/null'
 $engine exec "$name" /app/.venv/bin/python -m web_runner --resend
+# 起動の設定だけが入っていて、手元の設定 (holoscope.env) は入っていない
+test "$($engine exec "$name" sh -c 'cd /deploy && echo * podman/*')" = "holoscope.env.example podman podman/holoscope-data.volume podman/holoscope-tunnel.container podman/holoscope.container podman/holoscope.network"
 # 通信せずに、Google カレンダーの定義を読めることを確かめる
 $engine exec "$name" /app/.venv/bin/python -c '
 import httplib2

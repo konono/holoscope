@@ -5,7 +5,7 @@ COPY web/go.mod web/go.sum ./
 RUN go mod download
 COPY web/ ./
 
-# サーバーを操作するコマンド。配布するものは .goreleaser.yml で作る。0.0.0 からの upgrade がここを使う
+# サーバーを操作するコマンド。配布するものは .goreleaser.yml で作る。リリースを始める前の holoscopectl の upgrade がここを使う
 #   podman build --target ctl -o ~/.local/bin .
 FROM --platform=$BUILDPLATFORM source AS ctl-build
 ARG TARGETOS TARGETARCH
@@ -36,6 +36,8 @@ WORKDIR /app
 RUN mkdir -m 700 /data && chown 10001:10001 /data
 COPY --from=python /app /app
 COPY --from=web /holoscope /usr/local/bin/holoscope
+# holoscopectl が、アプリと同じバージョンの起動の設定を取り出す
+COPY --chmod=755 deploy_scripts/web/ /deploy/
 ENV LISTEN=0.0.0.0:8080 \
     DATABASE_PATH=/data/holoscope.db \
     MEMBERS_FILE=/app/holoscope/members.toml \
@@ -45,4 +47,7 @@ ENV LISTEN=0.0.0.0:8080 \
 USER 10001:10001
 VOLUME /data
 EXPOSE 8080
+ARG VERSION=
+LABEL org.opencontainers.image.source=https://github.com/konono/holoscope \
+      org.opencontainers.image.version=$VERSION
 CMD ["holoscope"]

@@ -1,11 +1,7 @@
-# holoscopectl を GitHub Releases で配布する。リリースは release-please が作る
+# GitHub Releases で配布する holoscopectl を作る。公開は .github/workflows/ci.yml で行う
 version: 2
 
 project_name: holoscopectl
-
-release:
-  mode: keep-existing
-  replace_existing_artifacts: true
 
 builds:
   - dir: web
