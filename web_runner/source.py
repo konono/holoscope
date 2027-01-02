@@ -247,6 +247,11 @@ class Source:
         # 取得を止めている間は、動画があるかどうか分からないものも残す
         return {i for i in missing if self.youtube.videos.get(i, True)}
 
+    def gone(self, video_ids):
+        """YouTube からなくなったものを返す。取得を止めていて分からないものは含めない"""
+        self.videos(video_ids)
+        return {i for i in video_ids if self.youtube.videos.get(i, True) is None}
+
     def videos(self, video_ids):
         with self.lock:
             return self._videos(video_ids)

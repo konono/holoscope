@@ -40,7 +40,7 @@ func TestSavingFavoritesStartsSync(t *testing.T) {
 	check(t, strings.Contains(body, "カレンダーに入れています") && strings.Contains(body, `http-equiv="refresh"`) && !strings.Contains(body, "今すぐカレンダー同期"), body)
 
 	a.server.runner.runPending(t.Context())
-	a.store.db.Exec("INSERT INTO streams (user_id, video_id, title, start_at, live) VALUES (1, 'live0000000', '<b>Live</b>', 1, 1), (1, 'next0000000', 'Next', 1798801200, 0)")
+	a.store.db.Exec("INSERT INTO streams (user_id, video_id, title, start_at, live) VALUES (1, 'live0000000', '<b>Live</b>', 1, 1), (1, 'next0000000', 'Next', 4102484400, 0)")
 	_, body = b.do("GET", "/", nil)
 	check(t, len(*calls) == 1 && strings.Contains(body, "に更新しました") && strings.Contains(body, "次は") && !strings.Contains(body, `http-equiv="refresh"`), body)
 	check(t, strings.Contains(body, "配信中") && strings.Contains(body, "&lt;b&gt;Live") && strings.Contains(body, "1月1日（金）</h3>") && strings.Contains(body, ">20:00<"), body)
@@ -54,7 +54,7 @@ func TestStreamsShowWhoAppears(t *testing.T) {
 	a.server.runner.runPending(t.Context())
 	host, guest := a.server.members[0], a.server.members[1]
 	insert := func(id, channel, title, host, members string) {
-		if _, err := a.store.db.Exec("INSERT INTO streams VALUES (1, ?, ?, 1798801200, 0, ?, ?, ?, 0, 0)", id, title, host, members, channel); err != nil {
+		if _, err := a.store.db.Exec("INSERT INTO streams VALUES (1, ?, ?, 4102484400, 0, ?, ?, ?, 0, 0, 0, 0)", id, title, host, members, channel); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,6 +95,68 @@ func TestPastStreamsSinceYesterday(t *testing.T) {
 	check(t, at("T-hasty") < 0 && at("T-late") < at("T-delayed") && at("T-delayed") < at("T-early") && strings.Contains(body, ">00:05<"), body)
 }
 
+// 遅れ、中止、時刻の変更を、消さずに理由と一緒に出す
+func TestStreamsShowWhatChanged(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.fakeSync("ok")
+	a.choose(b)
+	a.server.runner.runPending(t.Context())
+	now := time.Now()
+	insert := func(id string, start, movedFrom time.Duration, canceled bool) {
+		from := int64(0)
+		if movedFrom != 0 {
+			from = now.Add(movedFrom).Unix()
+		}
+		if _, err := a.store.db.Exec("INSERT INTO streams (user_id, video_id, title, start_at, live, moved_from, canceled) VALUES (1, ?, ?, ?, 0, ?, ?)",
+			id, "T-"+id, now.Add(start).Unix(), from, canceled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("never", -4*time.Hour, 0, false)
+	insert("gone-past", -time.Minute, 0, true)
+	insert("delayed", -time.Hour, 0, false)
+	insert("just", -2*time.Minute, 0, false)
+	insert("moved", time.Hour, -24*time.Hour, false)
+	insert("gone", 2*time.Hour, 0, true)
+	a.store.db.Exec("UPDATE users SET streams_at = ?", now.Unix())
+	_, body := b.do("GET", "/", nil)
+	// 一覧の順番と、それぞれに付く表示
+	for _, want := range []string{
+		"T-delayed", "の時点で、まだ始まっていません", "T-just", "次のカレンダー同期で分かります",
+		"T-moved", now.Add(-24*time.Hour).In(jst).Format("1月2日 15:04") + " から変わりました", "T-gone", "非公開になりました",
+		"最近の配信", "T-gone-past", "非公開になりました", "T-never", "配信が始まりませんでした",
+	} {
+		_, rest, found := strings.Cut(body, want)
+		if !found {
+			t.Fatalf("missing or out of order: %s\n%s", want, body)
+		}
+		body = rest
+	}
+}
+
+func TestStreamStates(t *testing.T) {
+	start := time.Date(2027, 1, 2, 17, 0, 0, 0, jst)
+	for _, tt := range []struct {
+		now, checked time.Duration
+		want         string
+	}{
+		{-time.Minute, -time.Minute, ""},
+		{time.Minute, 3 * time.Second, "開始を確認中"},
+		{16 * time.Minute, 15 * time.Minute, "遅延中"},
+		{3 * time.Hour, 3 * time.Hour, "始まりませんでした"},
+	} {
+		got := ""
+		for _, state := range (Stream{StartAt: start, CheckedAt: start.Add(tt.checked)}).States(start.Add(tt.now)) {
+			got += state.Label
+		}
+		check(t, got == tt.want, got+" != "+tt.want)
+	}
+	moved := Stream{StartAt: start, MovedFrom: start.Add(-time.Hour)}
+	check(t, strings.HasPrefix(moved.States(start.Add(-time.Hour))[0].Note, "16:00 から"), "the day is left out when it is the same")
+	moved.Live = true
+	check(t, moved.States(start) == nil, "a live stream needs no note")
+}
+
 // 推しに選べなくなったメンバーを、前に選んだままの人には、名前を補って出す
 func TestStreamsOfUnlistedMembers(t *testing.T) {
 	a, b, _ := memberApp(t)
@@ -102,9 +164,9 @@ func TestStreamsOfUnlistedMembers(t *testing.T) {
 	a.choose(b)
 	a.server.runner.runPending(t.Context())
 	a.server.names["UCformer"] = "前のメンバー"
-	a.store.db.Exec(`INSERT INTO streams VALUES (1, 'own00000000', 'A', 1798801200, 0, 'UCformer', 'UCformer', 'Former Ch.', 0, 0),
-		(1, 'guest000000', 'B', 1798801200, 0, 'UCother', 'UCformer', 'Other Ch.', 0, 0),
-		(1, 'unknown0000', 'C', 1798801200, 0, 'UCunknown', 'UCunknown', 'Unknown Ch.', 0, 0)`)
+	a.store.db.Exec(`INSERT INTO streams VALUES (1, 'own00000000', 'A', 4102484400, 0, 'UCformer', 'UCformer', 'Former Ch.', 0, 0, 0, 0),
+		(1, 'guest000000', 'B', 4102484400, 0, 'UCother', 'UCformer', 'Other Ch.', 0, 0, 0, 0),
+		(1, 'unknown0000', 'C', 4102484400, 0, 'UCunknown', 'UCunknown', 'Unknown Ch.', 0, 0, 0, 0)`)
 	_, body := b.do("GET", "/", nil)
 	check(t, strings.Count(body, ">前のメンバー</span>") == 2 && strings.Contains(body, "Other Ch.の枠に"), body)
 	check(t, strings.Contains(body, ">Unknown Ch.</span>"), "the channel title is used when the name is unknown")

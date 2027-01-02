@@ -9,6 +9,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from functools import wraps
+from typing import NamedTuple
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -24,6 +25,21 @@ STREAMS_DAYS = 22
 # 利用を停止されておらず、設定か画面で招待されている人だけを選ぶ条件
 ACTIVE = ('NOT blocked AND (allowed(email) OR EXISTS'
           ' (SELECT 1 FROM invites WHERE invites.email = users.email))')
+
+
+class Stream(NamedTuple):
+    """ホームに出す配信。項目の名前は streams テーブルの列と同じ"""
+    video_id: str
+    title: str
+    start_at: int
+    live: int
+    host: str
+    members: str
+    channel: str
+    ended: int
+    started_at: int
+    moved_from: int = 0
+    canceled: int = 0
 
 
 class LockLost(Exception):
@@ -204,9 +220,8 @@ class Store:
                 self.db.execute('UPDATE users SET streams_at = ? WHERE id = ?', (int(time.time()), user.id))
                 self.db.execute('DELETE FROM streams WHERE user_id = ?', (user.id,))
                 self.db.executemany(
-                    'INSERT INTO streams'
-                    ' (user_id, video_id, title, start_at, live, host, members, channel, ended,'
-                    ' started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    f'INSERT INTO streams (user_id, {", ".join(Stream._fields)})'
+                    f' VALUES (?{", ?" * len(Stream._fields)})',
                     [(user.id, *stream) for stream in streams])
             self.db.execute('COMMIT')
         except BaseException:
@@ -352,11 +367,10 @@ class Store:
         return [r['video_id'] for r in self.db.execute('SELECT DISTINCT video_id FROM streams')]
 
     @locked
-    def past_streams(self, user_id, since):
-        """画面に出ている、since より後に始まって終わった配信を、save_result に渡す形で返す"""
-        return [tuple(r) for r in self.db.execute(
-            'SELECT video_id, title, start_at, live, host, members, channel, ended, started_at FROM streams'
-            ' WHERE user_id = ? AND ended AND max(start_at, started_at) >= ?', (user_id, since))]
+    def saved_streams(self, user_id):
+        """前回の同期で保存した配信一覧を返す"""
+        return [Stream(*r) for r in self.db.execute(
+            f'SELECT {", ".join(Stream._fields)} FROM streams WHERE user_id = ?', (user_id,))]
 
     @locked
     def state(self, key):

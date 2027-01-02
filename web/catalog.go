@@ -13,8 +13,8 @@ import (
 // 定期の同期が止まっていた時などに、これより古い取得結果は使わない
 const catalogLifetime = 30 * time.Minute
 
-// 予定の時刻を過ぎても始まらない配信を、ホームに残す時間。web_runner の LATE_HOURS と同じ
-const lateStart = 3 * time.Hour
+// 始まらない配信を残す長さ。web_runner の KEEP_DAYS と同じ
+const keptFor = 2 * 24 * time.Hour
 
 // catalogStream は、web_runner が最後に取得した配信。誰の推しかに関係なく全員分がある
 type catalogStream struct {
@@ -28,13 +28,15 @@ type catalogStream struct {
 	Channel  string   `json:"channel"`
 	Mentions []string `json:"mentions"`
 	Viewers  int      `json:"viewers"` // 分からなければ0
-	// members は、出演する推し
-	members []string
+	// members は、出演する推し。movedFrom と canceled は、同期が streams に記録したもの
+	members   []string
+	movedFrom int64
+	canceled  bool
 }
 
 // shown は、ホームに出す配信なら true を返す。web_runner の home_streams と同じ判定
 func (s catalogStream) shown(now time.Time) bool {
-	return s.Ended || s.Live || s.Start > now.Add(-lateStart).Unix()
+	return s.Ended || s.Live || s.Start > now.Add(-keptFor).Unix()
 }
 
 type catalog struct {
@@ -108,17 +110,19 @@ func rechooseStreams(ctx context.Context, tx *sql.Tx, userID int64, favorites []
 	chosen := chooseStreams(saved.Streams, favorites)
 
 	// ホロジュールから消えた配信は、推しが出るものだけを残す
-	rows, err := tx.QueryContext(ctx, "SELECT video_id, title, start_at, live, host, channel, members, ended, started_at FROM streams WHERE user_id = ?", userID)
+	rows, err := tx.QueryContext(ctx, "SELECT video_id, title, start_at, live, host, channel, members, ended, started_at, moved_from, canceled FROM streams WHERE user_id = ?", userID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
+	previous := map[string]catalogStream{}
 	for rows.Next() {
 		var stream catalogStream
 		var members string
-		if err := rows.Scan(&stream.ID, &stream.Title, &stream.Start, &stream.Live, &stream.Host, &stream.Channel, &members, &stream.Ended, &stream.Started); err != nil {
+		if err := rows.Scan(&stream.ID, &stream.Title, &stream.Start, &stream.Live, &stream.Host, &stream.Channel, &members, &stream.Ended, &stream.Started, &stream.movedFrom, &stream.canceled); err != nil {
 			return err
 		}
+		previous[stream.ID] = stream
 		stream.members = common(strings.Fields(members), favorites)
 		if !listed[stream.ID] && len(stream.members) > 0 {
 			chosen = append(chosen, stream)
@@ -139,9 +143,16 @@ func rechooseStreams(ctx context.Context, tx *sql.Tx, userID int64, favorites []
 		if !stream.shown(now) {
 			continue
 		}
+		// 変更前の開始予定は、web_runner の with_changes と同じ決め方にする
+		if old, ok := previous[stream.ID]; ok && stream.Started == 0 {
+			stream.movedFrom = old.movedFrom
+			if old.Start != stream.Start {
+				stream.movedFrom = old.Start
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO streams (user_id, video_id, title, start_at, live, host, channel, members, ended, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			userID, stream.ID, stream.Title, stream.Start, stream.Live, stream.Host, stream.Channel, strings.Join(stream.members, " "), stream.Ended, stream.Started); err != nil {
+			INSERT INTO streams (user_id, video_id, title, start_at, live, host, channel, members, ended, started_at, moved_from, canceled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			userID, stream.ID, stream.Title, stream.Start, stream.Live, stream.Host, stream.Channel, strings.Join(stream.members, " "), stream.Ended, stream.Started, stream.movedFrom, stream.canceled); err != nil {
 			return err
 		}
 	}

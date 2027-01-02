@@ -18,13 +18,15 @@ from holoscope.notifier import DiscordNotifier
 from holoscope.utils import PAST, GoogleCalendarUtils, create_message
 
 from .pace import paced_request
+from .store import Stream
 
 TOKEN_URI = 'https://oauth2.googleapis.com/token'
 SOON_HEADING = '配信がもうすぐ開始されます！'
 # 15分ごとの起動が少し遅れても通知が漏れないようにする余裕。重複は DB で防ぐ
 SOON_MARGIN = 60
-# 予定の時刻を過ぎても始まらない配信を、ホームに残す時間。web/catalog.go の lateStart と同じ
-LATE_HOURS = 3
+# 終わった配信、始まらない配信、中止になった配信を残す日数。画面に出すのは昨日の分まで。
+# web/catalog.go の keptFor と同じ
+KEEP_DAYS = 2
 # Lambda 版が送る通知の見出しと、設定画面の種類の対応
 KINDS = {
     '新しい配信が追加されました': 'added',
@@ -216,8 +218,8 @@ def sync_user(user, members, source, store, connect, api_key, now, reread=False)
         messages = {**messages, **more}
 
     status = 'partial' if problem or calendar.failures else 'ok'
-    streams = home_streams(events, members)
-    store.save_result(user, status, streams + kept_streams(user, streams, source, store, now),
+    streams = with_changes(user, home_streams(events, members), source, store, now)
+    store.save_result(user, status, streams,
                       None if calendar.failures else calendar.items, reread=not calendar.reused)
     store.clear_quiet(user)
     return status, [(webhook, list(texts(user, webhook, store, messages))) for webhook in user.webhooks]
@@ -237,23 +239,39 @@ def texts(user, webhook, store, messages):
         yield kind, text, (video_id, start_at) if kind == 'soon' else None
 
 
-def kept_streams(user, streams, source, store, now):
-    """ホロジュールの一覧から消えても、最近の終わった配信は画面に残す"""
-    known = {stream[0] for stream in streams}
-    past = [s for s in store.past_streams(user.id, int(now.shift(days=-2).timestamp()))
-            if s[0] not in known and user.channel_ids & set(s[5].split())]
-    dropped = source.dropped([s[0] for s in past]) if past else ()
-    return [s for s in past if s[0] in dropped]
+def with_changes(user, streams, source, store, now):
+    """前回の一覧と比べて、変更前の開始予定を付け、一覧から消えた配信のうち画面に残すものを足す"""
+    saved = {stream.video_id: stream for stream in store.saved_streams(user.id)}
+    result = []
+    for stream in streams:
+        moved_from, old = 0, saved.get(stream.video_id)
+        if old and not stream.started_at:
+            moved_from = old.moved_from if old.start_at == stream.start_at else old.start_at
+        result.append(stream._replace(moved_from=moved_from))
+
+    known = {stream.video_id for stream in streams}
+    since = int(now.shift(days=-KEEP_DAYS).timestamp())
+    missing = [s for s in saved.values() if s.video_id not in known and not s.live
+               and max(s.start_at, s.started_at) >= since and user.channel_ids & set(s.members.split())]
+    # ホロジュールの一覧から消えても、最近の終わった配信は残す
+    past = [s.video_id for s in missing if s.ended]
+    dropped = source.dropped(past) if past else ()
+    # 始まる前に YouTube からなくなった枠は、急に消えたように見えないよう、中止として残す
+    upcoming = [s.video_id for s in missing if not s.ended]
+    gone = source.gone(upcoming) if upcoming else ()
+    result += [s for s in missing if s.video_id in dropped]
+    result += [s._replace(canceled=1) for s in missing if s.video_id in gone]
+    return result
 
 
 def home_streams(events, members):
     """画面に出す、終わった配信、配信中、これからの配信を、出演する推しと一緒に返す"""
-    # 予定の時刻ちょうどには始まらないことが多い。外すと、次の同期まで画面から消えてしまう
-    since = arrow.utcnow().shift(hours=-LATE_HOURS)
-    return [(e.id, e.title, int(e.scheduled_start_time.timestamp()),
-             int(bool(e.actual_start_time and not e.actual_end_time)), e.channel_id,
-             ' '.join(members[name] for name in e.collaborate or [e.actor]), e.channel_title,
-             int(bool(e.actual_end_time)),
-             int(e.actual_start_time.timestamp()) if e.actual_start_time else 0)
+    # 予定の時刻を過ぎても始まらない配信も返す。外すと、遅れているだけの配信が画面から消えてしまう
+    since = arrow.utcnow().shift(days=-KEEP_DAYS)
+    return [Stream(e.id, e.title, int(e.scheduled_start_time.timestamp()),
+                   int(bool(e.actual_start_time and not e.actual_end_time)), e.channel_id,
+                   ' '.join(members[name] for name in e.collaborate or [e.actor]), e.channel_title,
+                   int(bool(e.actual_end_time)),
+                   int(e.actual_start_time.timestamp()) if e.actual_start_time else 0)
             for e in events
             if e.actual_end_time or e.actual_start_time or e.scheduled_start_time > since]

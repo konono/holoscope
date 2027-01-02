@@ -71,7 +71,7 @@ func TestHomeShowsViewers(t *testing.T) {
 	a.choose(b)
 	a.server.runner.runPending(t.Context())
 	id := a.server.members[0].ChannelID
-	a.store.db.Exec("INSERT INTO streams VALUES (1, 'now', 'A', 1798801200, 1, ?, ?, '', 0, 0)", id, id)
+	a.store.db.Exec("INSERT INTO streams VALUES (1, 'now', 'A', 1798801200, 1, ?, ?, '', 0, 0, 0, 0)", id, id)
 	a.saveCatalog(time.Now(), catalogStream{ID: "now", Live: true, Viewers: 1234567})
 	_, body := b.do("GET", "/", nil)
 	check(t, strings.Contains(body, "1,234,567人が視聴中"), body)

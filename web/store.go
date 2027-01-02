@@ -194,6 +194,9 @@ var migrations = []string{
 		length INTEGER NOT NULL AS (max(0, ended_at - started_at))
 	) STRICT, WITHOUT ROWID;
 	CREATE INDEX exact_times_at ON exact_times(at);`,
+	// moved_from は変更前の開始予定で、変わっていなければ0。canceled は、始まる前に YouTube から枠がなくなった配信
+	`ALTER TABLE streams ADD COLUMN moved_from INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE streams ADD COLUMN canceled INTEGER NOT NULL DEFAULT 0;`,
 }
 
 type User struct {
