@@ -17,8 +17,7 @@ import (
 
 const (
 	bandHours     = 3 // 時間帯の区切り
-	shownPartners = 10
-	shownBig      = 5
+	shownPartners = 5
 	// 配信中と終了の確認がこれより離れていたら、いつ終わったか分からないので配信時間に入れない
 	endGap = time.Hour
 )
@@ -28,22 +27,23 @@ type summaryPage struct {
 	Oshi    []Member
 	Member  Member
 	Year    int
-	Years   []int // 記録がある年
+	Years   []int     // 記録がある年
+	Since   time.Time // この年の記録を始めた日
 	Summary *summary
 	Numbers *channelNumbers
 }
 
 // summary は、1人の1年分のまとめ
 type summary struct {
-	Since         time.Time // 記録を始めた日
-	Streams, Days int       // 自分の枠の配信と、その日数
-	Guest         int       // ほかの人の枠への出演
+	Streams, Days int // 自分の枠の配信と、その日数
+	Guest         int // ほかの人の枠への出演
+	Official      int // 公式チャンネルへの出演
 	Length        time.Duration
 	Timed         int // Length に入っている配信の数
 	Week          []weekRow
 	Busiest       string
-	Partners      []partnerCount // 少人数のコラボの相手
-	BigPartners   []partnerCount // 公式や大人数の企画で一緒だった人
+	Partners      partnerList // コラボの相手
+	Together      partnerList // 公式チャンネルで一緒に出演した人
 	Kinds         []kindCount
 }
 
@@ -57,16 +57,20 @@ type weekCell struct{ Count, Level int }
 
 type partnerCount struct {
 	Member
+	Key   string // 集計に使った名前。画面に出す名前とは違うことがある
 	Count int
 }
+
+// partnerList は、相手の一覧。Rest は、はじめは畳んでおく分
+type partnerList struct{ Top, Rest []partnerCount }
 
 type kindCount struct {
 	Label string
 	Count int
 }
 
-func (s summary) Start() string { return dateLabel(s.Since) }
-func (s summary) Hours() int    { return int(s.Length.Round(time.Hour).Hours()) }
+func (p summaryPage) Start() string { return dateLabel(p.Since) }
+func (s summary) Hours() int        { return int(s.Length.Round(time.Hour).Hours()) }
 func (s summary) Bands() (bands []string) {
 	for hour := 0; hour < 24; hour += bandHours {
 		bands = append(bands, fmt.Sprintf("%d時〜", hour))
@@ -135,15 +139,16 @@ func (s *Store) HistorySpan(ctx context.Context) (first, last time.Time, err err
 	return time.Unix(from.Int64, 0).In(jst), time.Unix(until.Int64, 0).In(jst), nil
 }
 
-func (s *Server) summary(c *echo.Context) error {
-	ctx, now, u := c.Request().Context(), time.Now().In(jst), c.Get("user").(*User)
+// loadSummary は、選ばれた推しと年の配信を読む。推しがいなければ、Member は空になる
+func (s *Server) loadSummary(c *echo.Context) (p summaryPage, broadcasts []broadcast, err error) {
+	ctx, u := c.Request().Context(), c.Get("user").(*User)
 	settings, err := s.store.Settings(ctx, u.ID)
 	if err != nil {
-		return err
+		return p, nil, err
 	}
-	p := summaryPage{page: page{Title: "推しのまとめ", User: u}, Oshi: settings.pick(s.members), Year: now.Year()}
+	p = summaryPage{page: page{Title: "推しのまとめ", User: u}, Oshi: settings.pick(s.members), Year: time.Now().In(jst).Year()}
 	if len(p.Oshi) == 0 {
-		return c.Render(http.StatusOK, "summary.html", p)
+		return p, nil, nil
 	}
 	p.Member = p.Oshi[0]
 	for _, m := range p.Oshi {
@@ -153,7 +158,7 @@ func (s *Server) summary(c *echo.Context) error {
 	}
 	first, last, err := s.store.HistorySpan(ctx)
 	if err != nil {
-		return err
+		return p, nil, err
 	}
 	if !first.IsZero() {
 		for year := last.Year(); year >= first.Year(); year-- {
@@ -163,23 +168,78 @@ func (s *Server) summary(c *echo.Context) error {
 	if year, err := strconv.Atoi(c.QueryParam("year")); err == nil && slices.Contains(p.Years, year) {
 		p.Year = year
 	}
-	from := time.Date(p.Year, 1, 1, 0, 0, 0, 0, jst)
-	broadcasts, err := s.store.Broadcasts(ctx, from, from.AddDate(1, 0, 0), s.scheduleNames(p.Member.ChannelID)...)
+	p.Since = time.Date(p.Year, 1, 1, 0, 0, 0, 0, jst)
+	broadcasts, err = s.store.Broadcasts(ctx, p.Since, p.Since.AddDate(1, 0, 0), s.scheduleNames(p.Member.ChannelID)...)
+	if first.After(p.Since) {
+		p.Since = first
+	}
+	return p, broadcasts, err
+}
+
+func (s *Server) summary(c *echo.Context) error {
+	p, broadcasts, err := s.loadSummary(c)
 	if err != nil {
 		return err
 	}
 	if len(broadcasts) > 0 {
 		p.Summary = s.summarize(p.Member.ChannelID, broadcasts)
-		if p.Summary.Since = from; first.After(from) {
-			p.Summary.Since = first
-		}
 	}
-	if p.Year == now.Year() {
-		if p.Numbers, err = s.store.ChannelNumbers(ctx, p.Member.ChannelID); err != nil {
+	if len(p.Oshi) > 0 && p.Year == time.Now().In(jst).Year() {
+		if p.Numbers, err = s.store.ChannelNumbers(c.Request().Context(), p.Member.ChannelID); err != nil {
 			return err
 		}
 	}
 	return c.Render(http.StatusOK, "summary.html", p)
+}
+
+// breakdownPage は、まとめの1つの数の内訳。Entries の1件は、同じコラボを配信した枠をまとめたもの
+type breakdownPage struct {
+	summaryPage
+	Heading string
+	Entries [][]broadcast
+	person  func(name string) Member
+}
+
+// Person は、ホロジュールでの名前からメンバーを返す
+func (p breakdownPage) Person(name string) Member { return p.person(name) }
+
+func (s *Server) breakdown(c *echo.Context) error {
+	loaded, broadcasts, err := s.loadSummary(c)
+	if err != nil {
+		return err
+	}
+	p := breakdownPage{summaryPage: loaded, person: s.person}
+	p.Title = "推しのまとめの内訳"
+	id, with := p.Member.ChannelID, s.memberName(c.QueryParam("with"))
+	pick := func(keep func(b broadcast, own bool) bool) {
+		for _, b := range broadcasts {
+			if keep(b, s.scheduleID(b.Host) == id) {
+				p.Entries = append(p.Entries, []broadcast{b})
+			}
+		}
+	}
+	switch c.QueryParam("show") {
+	case "own":
+		p.Heading = p.Member.Name + "の配信"
+		pick(func(_ broadcast, own bool) bool { return own })
+	case "guest":
+		p.Heading = p.Member.Name + "が出演した、ほかの人の配信"
+		pick(func(b broadcast, own bool) bool { return !own && !b.official() })
+	case "official":
+		p.Heading = p.Member.Name + "が出演した、公式チャンネルの配信"
+		pick(func(b broadcast, own bool) bool { return !own && b.official() })
+	case "collab":
+		p.Heading = p.Member.Name + "と" + s.person(with).Name + "のコラボ"
+		p.Entries = s.collabs(broadcasts, id, false)[with]
+	case "together":
+		p.Heading = p.Member.Name + "と" + s.person(with).Name + "の、公式チャンネルでの共演"
+		p.Entries = s.collabs(broadcasts, id, true)[with]
+	}
+	if p.Heading == "" || len(p.Oshi) == 0 {
+		return c.Redirect(http.StatusSeeOther, "/stats")
+	}
+	slices.Reverse(p.Entries)
+	return c.Render(http.StatusOK, "breakdown.html", p)
 }
 
 func (s *Server) summarize(channelID string, broadcasts []broadcast) *summary {
@@ -188,7 +248,11 @@ func (s *Server) summarize(channelID string, broadcasts []broadcast) *summary {
 	var week [7][24 / bandHours]int
 	for _, b := range broadcasts {
 		if s.scheduleID(b.Host) != channelID {
-			v.Guest++
+			if b.official() {
+				v.Official++
+			} else {
+				v.Guest++
+			}
 			continue
 		}
 		v.Streams++
@@ -233,8 +297,8 @@ func (s *Server) summarize(channelID string, broadcasts []broadcast) *summary {
 		v.Week = append(v.Week, row)
 	}
 
-	v.Partners = s.topPartners(s.partners(broadcasts, channelID, false), shownPartners)
-	v.BigPartners = s.topPartners(s.partners(broadcasts, channelID, true), shownBig)
+	v.Partners = s.partnerList(s.collabs(broadcasts, channelID, false))
+	v.Together = s.partnerList(s.collabs(broadcasts, channelID, true))
 	for _, mark := range streamMarks {
 		if kinds[mark.Label] > 0 {
 			v.Kinds = append(v.Kinds, kindCount{mark.Label, kinds[mark.Label]})
@@ -244,15 +308,21 @@ func (s *Server) summarize(channelID string, broadcasts []broadcast) *summary {
 	return v
 }
 
-// topPartners は、回数の多い順に limit 人までを返す
-func (s *Server) topPartners(counts map[string]int, limit int) (top []partnerCount) {
-	for _, name := range slices.Sorted(maps.Keys(counts)) {
-		m := Member{Name: name}
-		if id := s.scheduleID(name); id != "" {
-			m = s.member(id)
-		}
-		top = append(top, partnerCount{m, counts[name]})
+// partnerList は、回数の多い順に並べる
+func (s *Server) partnerList(collabs map[string][][]broadcast) (list partnerList) {
+	var all []partnerCount
+	for _, name := range slices.Sorted(maps.Keys(collabs)) {
+		all = append(all, partnerCount{s.person(name), name, len(collabs[name])})
 	}
-	slices.SortStableFunc(top, func(a, b partnerCount) int { return cmp.Compare(b.Count, a.Count) })
-	return top[:min(len(top), limit)]
+	slices.SortStableFunc(all, func(a, b partnerCount) int { return cmp.Compare(b.Count, a.Count) })
+	top := min(len(all), shownPartners)
+	return partnerList{all[:top], all[top:]}
+}
+
+// person は、ホロジュールでの名前からメンバーを返す。登録のない人は、名前だけになる
+func (s *Server) person(name string) Member {
+	if id := s.scheduleID(name); id != "" {
+		return s.member(id)
+	}
+	return Member{Name: name}
 }

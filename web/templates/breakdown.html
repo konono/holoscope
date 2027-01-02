@@ -1,0 +1,11 @@
+{{template "header" .}}
+<p class="mb-3 text-sm"><a class="link" href="/stats?member={{.Member.ChannelID}}&amp;year={{.Year}}">← {{.Member.Name}}の{{.Year}}年に戻る</a></p>
+<h1>{{.Heading}}</h1>
+<p class="mt-2 mb-6 text-muted-foreground">{{.Year}}年に{{comma (len .Entries)}}回ありました。新しい順に並べています。</p>
+{{if .Entries}}<section class="card overflow-hidden"><ul>
+  {{range .Entries}}{{$first := index . 0}}<li class="stream"><span class="stream-time">{{$first.Day}}</span><a class="stream-thumb" href="https://www.youtube.com/watch?v={{$first.VideoID}}" target="_blank" rel="noreferrer" tabindex="-1" aria-hidden="true"><img src="https://i.ytimg.com/vi/{{$first.VideoID}}/mqdefault.jpg" alt="" width="320" height="180" loading="lazy"></a><div class="stream-body">
+    {{range .}}<div class="mb-2 last:mb-0"><p class="stream-who"><span>{{.Clock}}</span>{{with $.Person .Host}}<span data-member="{{.ChannelID}}" class="who">{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span>{{end}}<span>の枠</span></p><a class="font-medium hover:text-primary hover:underline" href="https://www.youtube.com/watch?v={{.VideoID}}" target="_blank" rel="noreferrer">{{.Title}}</a></div>{{end}}
+    {{with $first.Guests}}<p class="hint mt-1">出演: {{range $i, $name := .}}{{if $i}}、{{end}}{{($.Person $name).Name}}{{end}}</p>{{end}}
+  </div></li>{{end}}
+</ul></section>{{else}}<p class="card card-content text-center text-muted-foreground">まだ記録がありません。</p>{{end}}
+{{template "footer" .}}

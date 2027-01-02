@@ -3,17 +3,18 @@
 {{if not .Oshi}}
 <section class="card card-content"><p class="mb-4">推しを選ぶと、配信の回数や、よく配信する曜日と時間帯が見られます。</p><a class="btn btn-primary" href="/oshi">推しを選ぶ</a></section>
 {{else}}
-{{if gt (len .Oshi) 1}}<nav class="mb-8" aria-label="推し"><ul class="chips">{{range .Oshi}}<li data-member="{{.ChannelID}}"{{if eq .ChannelID $.Member.ChannelID}} class="chosen"{{end}}><a href="/matome?member={{.ChannelID}}&amp;year={{$.Year}}"{{if eq .ChannelID $.Member.ChannelID}} aria-current="page"{{end}}>{{with .Mark}}<span class="mark" aria-hidden="true">{{.}}</span>{{end}}<span>{{.Name}}</span></a></li>{{end}}</ul></nav>{{end}}
+{{if gt (len .Oshi) 1}}<nav class="mb-8" aria-label="推し"><ul class="chips">{{range .Oshi}}<li data-member="{{.ChannelID}}"{{if eq .ChannelID $.Member.ChannelID}} class="chosen"{{end}}><a href="/stats?member={{.ChannelID}}&amp;year={{$.Year}}"{{if eq .ChannelID $.Member.ChannelID}} aria-current="page"{{end}}>{{with .Mark}}<span class="mark" aria-hidden="true">{{.}}</span>{{end}}<span>{{.Name}}</span></a></li>{{end}}</ul></nav>{{end}}
 <div class="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-  <div><h2 class="text-xl">{{with .Member.Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Member.Name}}の{{.Year}}年</h2>{{with .Summary}}<p class="hint mt-1">{{.Start}}から記録した配信をまとめています。</p>{{end}}</div>
-  {{if gt (len .Years) 1}}<nav class="tabs mb-0" aria-label="年">{{range .Years}}<a class="tab" href="/matome?member={{$.Member.ChannelID}}&amp;year={{.}}"{{if eq . $.Year}} aria-current="page"{{end}}>{{.}}年</a>{{end}}</nav>{{end}}
+  <div><h2 class="text-xl">{{with .Member.Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Member.Name}}の{{.Year}}年</h2>{{if .Summary}}<p class="hint mt-1">{{.Start}}から記録した配信をまとめています。</p>{{end}}</div>
+  {{if gt (len .Years) 1}}<nav class="tabs mb-0" aria-label="年">{{range .Years}}<a class="tab" href="/stats?member={{$.Member.ChannelID}}&amp;year={{.}}"{{if eq . $.Year}} aria-current="page"{{end}}>{{.}}年</a>{{end}}</nav>{{end}}
 </div>
 {{with .Summary}}
-<dl class="stats mb-6">
-  <div><dt>配信</dt><dd>{{comma .Streams}}<small>回</small></dd></div>
+<dl class="stats mb-6 max-sm:*:first:col-span-2 sm:grid-cols-3 lg:grid-cols-5">
+  <div><dt>配信</dt><dd>{{if .Streams}}<a class="link" href="/stats/details?member={{$.Member.ChannelID}}&amp;year={{$.Year}}&amp;show=own">{{comma .Streams}}<small>回</small></a>{{else}}0<small>回</small>{{end}}</dd></div>
   <div><dt>配信した日</dt><dd>{{.Days}}<small>日</small></dd></div>
   <div><dt>配信した時間</dt><dd>{{if .Timed}}<small>約</small>{{comma .Hours}}<small>時間</small>{{else}}<small>まだ分かりません</small>{{end}}</dd></div>
-  <div><dt>ほかの人の配信に出演</dt><dd>{{.Guest}}<small>回</small></dd></div>
+  <div><dt>ほかの人の配信に出演</dt><dd>{{if .Guest}}<a class="link" href="/stats/details?member={{$.Member.ChannelID}}&amp;year={{$.Year}}&amp;show=guest">{{comma .Guest}}<small>回</small></a>{{else}}0<small>回</small>{{end}}</dd></div>
+  <div><dt>公式チャンネルに出演</dt><dd>{{if .Official}}<a class="link" href="/stats/details?member={{$.Member.ChannelID}}&amp;year={{$.Year}}&amp;show=official">{{comma .Official}}<small>回</small></a>{{else}}0<small>回</small>{{end}}</dd></div>
 </dl>
 <div class="grid items-start gap-6 lg:grid-cols-[1fr_20rem]">
 <section class="card min-w-0">
@@ -26,11 +27,11 @@
 <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-1">
   <section class="card card-content">
     <h2 class="mb-3">よくコラボする相手</h2>
-    {{if .Partners}}<ol class="counts">{{range .Partners}}<li><span>{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span><b>{{.Count}}回</b></li>{{end}}</ol><p class="hint mt-3">メンバーの枠での、5人までのコラボです。両方の枠で同時に配信したものは、1回と数えます。</p>{{else}}<p class="text-muted-foreground">5人までのコラボは、まだ記録がありません。</p>{{end}}
+    {{if .Partners.Top}}<ol class="counts">{{range .Partners.Top}}<li><span>{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span><a class="link shrink-0 tabular-nums" href="/stats/details?member={{$.Member.ChannelID}}&amp;year={{$.Year}}&amp;show=collab&amp;with={{.Key}}" aria-label="{{.Name}} {{.Count}}回の内訳">{{.Count}}回</a></li>{{end}}</ol>{{with .Partners.Rest}}<details class="mt-2"><summary class="cursor-pointer py-2 text-sm text-primary">ほかの{{len .}}人を見る</summary><ol class="counts">{{range .}}<li><span>{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span><a class="link shrink-0 tabular-nums" href="/stats/details?member={{$.Member.ChannelID}}&amp;year={{$.Year}}&amp;show=collab&amp;with={{.Key}}" aria-label="{{.Name}} {{.Count}}回の内訳">{{.Count}}回</a></li>{{end}}</ol></details>{{end}}<p class="hint mt-3">回数を選ぶと、どの配信かが見られます。別々の枠で同時に配信したコラボは、1回と数えます。</p>{{else}}<p class="text-muted-foreground">コラボは、まだ記録がありません。</p>{{end}}
   </section>
-  {{if .BigPartners}}<section class="card card-content">
-    <h2 class="mb-3">公式や大人数の企画での共演</h2>
-    <ol class="counts">{{range .BigPartners}}<li><span>{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span><b>{{.Count}}回</b></li>{{end}}</ol><p class="hint mt-3">公式チャンネルの配信と、6人以上の企画です。</p>
+  {{if .Together.Top}}<section class="card card-content">
+    <h2 class="mb-3">公式チャンネルでの共演</h2>
+    <ol class="counts">{{range .Together.Top}}<li><span>{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span><a class="link shrink-0 tabular-nums" href="/stats/details?member={{$.Member.ChannelID}}&amp;year={{$.Year}}&amp;show=together&amp;with={{.Key}}" aria-label="{{.Name}} {{.Count}}回の内訳">{{.Count}}回</a></li>{{end}}</ol>{{with .Together.Rest}}<details class="mt-2"><summary class="cursor-pointer py-2 text-sm text-primary">ほかの{{len .}}人を見る</summary><ol class="counts">{{range .}}<li><span>{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span><a class="link shrink-0 tabular-nums" href="/stats/details?member={{$.Member.ChannelID}}&amp;year={{$.Year}}&amp;show=together&amp;with={{.Key}}" aria-label="{{.Name}} {{.Count}}回の内訳">{{.Count}}回</a></li>{{end}}</ol></details>{{end}}
   </section>{{end}}
   {{if .Kinds}}<section class="card card-content">
     <h2 class="mb-3">配信の種類</h2>
