@@ -20,7 +20,7 @@
     <nav class="order-last flex w-full gap-1 overflow-x-auto pb-2 sm:order-none sm:w-auto sm:pb-0" aria-label="メイン">
       <a class="nav-link" href="/"{{if eq $.Title "ホーム"}} aria-current="page"{{end}}>ホーム</a>
       <a class="nav-link" href="/live"{{if eq $.Title "今やっている配信"}} aria-current="page"{{end}}>配信中</a>
-      <a class="nav-link" href="/stats"{{if eq $.Title "推しの統計"}} aria-current="page"{{else if eq $.Title "推しの統計の内訳"}} aria-current="true"{{end}}>統計</a>
+      <a class="nav-link" href="/stats"{{if eq $.Title "推しの統計"}} aria-current="page"{{else if eq $.Title "推しの統計の内訳" "推し全体の統計"}} aria-current="true"{{end}}>統計</a>
       <a class="nav-link" href="/oshi"{{if eq $.Title "推しを選ぶ"}} aria-current="page"{{end}}>推しを選ぶ</a>
       <a class="nav-link" href="/notifications"{{if eq $.Title "Discord通知"}} aria-current="page"{{end}}>通知</a>
       <a class="nav-link" href="/help"{{if eq $.Title "使い方"}} aria-current="page"{{end}}>使い方</a>

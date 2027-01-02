@@ -234,6 +234,18 @@
   .chips .chosen { background-color: color-mix(in oklab, var(--member, var(--color-primary)) 38%, var(--color-card)); @apply font-semibold ring-1 ring-foreground; }
   .counts li { @apply flex items-baseline justify-between gap-4 border-b py-1.5 last:border-b-0; }
   .counts b { @apply shrink-0 font-semibold tabular-nums; }
+  /* 推し全体の表。PC ではすべての項目を、スマホでは選んだ項目だけを出す */
+  .sorts { @apply mb-4 flex flex-wrap gap-1.5; }
+  .sorts a { @apply flex min-h-10 items-center rounded-md border bg-card px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground sm:min-h-8; }
+  .sorts [aria-current] { @apply border-primary bg-primary text-primary-foreground hover:text-primary-foreground; }
+  .compare th:not(.sorted, :first-child), .compare td:not(.sorted) { @apply max-lg:hidden; }
+  .compare tbody th { @apply font-medium text-foreground; }
+  .compare tbody a { @apply inline-flex min-h-9 items-center gap-1 underline-offset-4 hover:underline; }
+  .compare td small { @apply ml-0.5 text-xs text-muted-foreground; }
+  .compare .sorted { @apply text-foreground max-lg:w-3/5; }
+  .compare td.sorted { @apply font-semibold; }
+  .compare .bar { @apply mt-1 block h-1.5 w-full min-w-24 rounded-full bg-muted; }
+  .compare .bar rect { fill: color-mix(in oklab, var(--member, var(--color-primary)) 75%, var(--color-foreground)); }
   /* 曜日と時間帯。濃いほど多い。数も書くので、色だけには頼らない */
   .heat-wrap { @apply relative px-2 pb-5 sm:px-5; }
   .heat { @apply w-full table-fixed border-separate border-spacing-0.5 text-center text-sm tabular-nums; }

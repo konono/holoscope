@@ -28,24 +28,53 @@ type summaryPage struct {
 	Others  []Group  // 追加できるメンバー
 	Member  Member   // 推しも追加したメンバーもいなければ、空
 	Year    int
-	Years   []int     // 記録がある年
+	Years   []int     // 記録を始めた年から今年まで。新しい順
 	Since   time.Time // この年の記録を始めた日
 	Summary *summary
 	Numbers *channelNumbers
 }
 
+// tally は、1人分の配信と出演の数
+type tally struct {
+	Streams  int // 自分の枠の配信
+	Guest    int // ほかの人の枠への出演
+	Official int // 公式チャンネルへの出演
+	Length   time.Duration
+	Timed    int // Length に入っている配信の数
+	days     map[string]bool
+}
+
+// add は、配信を1つ数える。own は、自分の枠なら true
+func (t *tally) add(b broadcast, own bool) {
+	switch {
+	case !own && b.official():
+		t.Official++
+	case !own:
+		t.Guest++
+	default:
+		t.Streams++
+		if t.days == nil {
+			t.days = map[string]bool{}
+		}
+		t.days[b.Start.Format(time.DateOnly)] = true
+		if b.Length > 0 {
+			t.Timed++
+			t.Length += b.Length
+		}
+	}
+}
+
+func (t tally) Days() int  { return len(t.days) }
+func (t tally) Hours() int { return int(t.Length.Round(time.Hour).Hours()) }
+
 // summary は、1人の1年分の統計
 type summary struct {
-	Streams, Days int // 自分の枠の配信と、その日数
-	Guest         int // ほかの人の枠への出演
-	Official      int // 公式チャンネルへの出演
-	Length        time.Duration
-	Timed         int // Length に入っている配信の数
-	Week          []weekRow
-	Busiest       string
-	Partners      partnerList // コラボの相手
-	Together      partnerList // 公式チャンネルで一緒に出演した人
-	Kinds         []kindCount
+	tally
+	Week     []weekRow
+	Busiest  string
+	Partners partnerList // コラボの相手
+	Together partnerList // 公式チャンネルで一緒に出演した人
+	Kinds    []kindCount
 }
 
 type weekRow struct {
@@ -72,6 +101,17 @@ type kindCount struct {
 
 func (p summaryPage) Start() string { return dateLabel(p.Since) }
 
+// Several は、並べて比べられる人数がいれば true を返す
+func (p summaryPage) Several() bool { return len(p.Oshi)+len(p.Also) > 1 }
+
+// chosen は、1人ずつの画面で見るメンバーを返す。いなければ空
+func (p summaryPage) chosen() []Member {
+	if p.Member.ChannelID == "" {
+		return nil
+	}
+	return []Member{p.Member}
+}
+
 // AlsoIDs は、一時的に見るメンバーを次の画面に引き継ぐための値
 func (p summaryPage) AlsoIDs() string { return p.AlsoWithout("") }
 
@@ -86,7 +126,6 @@ func (p summaryPage) AlsoWithout(channelID string) string {
 	return strings.Join(ids, ",")
 }
 
-func (s summary) Hours() int { return int(s.Length.Round(time.Hour).Hours()) }
 func (s summary) Bands() (bands []string) {
 	for hour := 0; hour < 24; hour += bandHours {
 		bands = append(bands, fmt.Sprintf("%d時〜", hour))
@@ -144,23 +183,35 @@ func (s *Store) ChannelNumbers(ctx context.Context, channelID string) (*channelN
 	return n, nil
 }
 
-// HistorySpan は、記録にある最初と最後の配信の時刻を返す。記録がなければ、どちらもゼロ値
-func (s *Store) HistorySpan(ctx context.Context) (first, last time.Time, err error) {
-	var from, until sql.NullInt64
-	err = s.db.QueryRowContext(ctx, `SELECT (SELECT start_at FROM history WHERE live_at > 0 ORDER BY start_at LIMIT 1),
-		(SELECT start_at FROM history WHERE live_at > 0 ORDER BY start_at DESC LIMIT 1)`).Scan(&from, &until)
-	if err != nil || !from.Valid {
-		return time.Time{}, time.Time{}, err
+// HistoryStart は、記録にある最初の配信の時刻を返す。記録がなければゼロ値
+func (s *Store) HistoryStart(ctx context.Context) (time.Time, error) {
+	var at int64
+	err := s.db.QueryRowContext(ctx, "SELECT start_at FROM history WHERE live_at > 0 ORDER BY start_at LIMIT 1").Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
 	}
-	return time.Unix(from.Int64, 0).In(jst), time.Unix(until.Int64, 0).In(jst), nil
+	return time.Unix(at, 0).In(jst), err
 }
 
-// loadSummary は、選ばれたメンバーと年の配信を読む。推しも追加したメンバーもいなければ、Member は空になる
-func (s *Server) loadSummary(c *echo.Context) (p summaryPage, broadcasts []broadcast, err error) {
+// broadcasts は、members の誰かが配信か出演をした、1年分の配信を返す
+func (s *Server) broadcasts(ctx context.Context, year int, members ...Member) ([]broadcast, error) {
+	var names []string
+	for _, m := range members {
+		names = append(names, s.scheduleNames(m.ChannelID)...)
+	}
+	if len(names) == 0 {
+		return nil, nil // 名前を渡さないと、全員分になる
+	}
+	from := time.Date(year, 1, 1, 0, 0, 0, 0, jst)
+	return s.store.Broadcasts(ctx, from, from.AddDate(1, 0, 0), names...)
+}
+
+// loadSummary は、見るメンバーと年を決める。推しも追加したメンバーもいなければ、Member は空になる
+func (s *Server) loadSummary(c *echo.Context) (p summaryPage, err error) {
 	ctx, u := c.Request().Context(), c.Get("user").(*User)
 	settings, err := s.store.Settings(ctx, u.ID)
 	if err != nil {
-		return p, nil, err
+		return p, err
 	}
 	p = summaryPage{page: page{Title: "推しの統計", User: u}, Oshi: settings.pick(s.members), Year: time.Now().In(jst).Year()}
 	chosen := c.QueryParam("member")
@@ -180,7 +231,7 @@ func (s *Server) loadSummary(c *echo.Context) (p summaryPage, broadcasts []broad
 		}
 	}
 	if len(shown) == 0 {
-		return p, nil, nil
+		return p, nil
 	}
 	p.Member = shown[0]
 	for _, m := range shown {
@@ -188,12 +239,13 @@ func (s *Server) loadSummary(c *echo.Context) (p summaryPage, broadcasts []broad
 			p.Member = m
 		}
 	}
-	first, last, err := s.store.HistorySpan(ctx)
+	first, err := s.store.HistoryStart(ctx)
 	if err != nil {
-		return p, nil, err
+		return p, err
 	}
 	if !first.IsZero() {
-		for year := last.Year(); year >= first.Year(); year-- {
+		// 年が明けて、まだ配信がない時にも、前の年を選べるようにする
+		for year := p.Year; year >= first.Year(); year-- {
 			p.Years = append(p.Years, year)
 		}
 	}
@@ -201,15 +253,18 @@ func (s *Server) loadSummary(c *echo.Context) (p summaryPage, broadcasts []broad
 		p.Year = year
 	}
 	p.Since = time.Date(p.Year, 1, 1, 0, 0, 0, 0, jst)
-	broadcasts, err = s.store.Broadcasts(ctx, p.Since, p.Since.AddDate(1, 0, 0), s.scheduleNames(p.Member.ChannelID)...)
 	if first.After(p.Since) {
 		p.Since = first
 	}
-	return p, broadcasts, err
+	return p, nil
 }
 
 func (s *Server) summary(c *echo.Context) error {
-	p, broadcasts, err := s.loadSummary(c)
+	p, err := s.loadSummary(c)
+	if err != nil {
+		return err
+	}
+	broadcasts, err := s.broadcasts(c.Request().Context(), p.Year, p.chosen()...)
 	if err != nil {
 		return err
 	}
@@ -236,7 +291,11 @@ type breakdownPage struct {
 func (p breakdownPage) Person(name string) Member { return p.person(name) }
 
 func (s *Server) breakdown(c *echo.Context) error {
-	loaded, broadcasts, err := s.loadSummary(c)
+	loaded, err := s.loadSummary(c)
+	if err != nil {
+		return err
+	}
+	broadcasts, err := s.broadcasts(c.Request().Context(), loaded.Year, loaded.chosen()...)
 	if err != nil {
 		return err
 	}
@@ -276,29 +335,19 @@ func (s *Server) breakdown(c *echo.Context) error {
 
 func (s *Server) summarize(channelID string, broadcasts []broadcast) *summary {
 	v := &summary{}
-	days, kinds := map[string]bool{}, map[string]int{}
+	kinds := map[string]int{}
 	var week [7][24 / bandHours]int
 	for _, b := range broadcasts {
-		if s.scheduleID(b.Host) != channelID {
-			if b.official() {
-				v.Official++
-			} else {
-				v.Guest++
-			}
+		own := s.scheduleID(b.Host) == channelID
+		v.add(b, own)
+		if !own {
 			continue
 		}
-		v.Streams++
-		days[b.Start.Format(time.DateOnly)] = true
 		week[(b.Start.Weekday()+6)%7][b.Start.Hour()/bandHours]++ // 月曜から並べる
 		for _, mark := range (Stream{Title: b.Title}).Marks() {
 			kinds[mark.Label]++
 		}
-		if b.Length > 0 {
-			v.Timed++
-			v.Length += b.Length
-		}
 	}
-	v.Days = len(days)
 
 	most, times := 0, 0
 	for day, bands := range week {

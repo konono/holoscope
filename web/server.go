@@ -113,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	member.POST("/sync", s.syncNow)
 	member.GET("/live", s.live)
 	member.GET("/stats", s.summary)
+	member.GET("/stats/all", s.compare)
 	member.GET("/stats/details", s.breakdown)
 	member.GET("/oshi", s.favorites)
 	member.POST("/oshi", s.saveFavorites)

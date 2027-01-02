@@ -1,5 +1,6 @@
 {{template "header" .}}
 <h1 class="mb-6">推しの統計</h1>
+{{template "stats-tabs" .}}
 {{if not .Oshi}}<section class="card card-content"><p class="mb-4">推しを選ぶと、配信の回数やよく配信する曜日と時間帯が見られます。</p><a class="btn btn-primary" href="/oshi">推しを選ぶ</a></section>{{end}}
 <nav class="mb-8 space-y-3" aria-label="メンバー">
   {{with .Oshi}}<ul class="chips">{{range .}}<li data-member="{{.ChannelID}}"{{if eq .ChannelID $.Member.ChannelID}} class="chosen"{{end}}><a href="/stats?member={{.ChannelID}}&amp;year={{$.Year}}{{with $.AlsoIDs}}&amp;also={{.}}{{end}}"{{if eq .ChannelID $.Member.ChannelID}} aria-current="page"{{end}}>{{with .Mark}}<span class="mark" aria-hidden="true">{{.}}</span>{{end}}<span>{{.Name}}</span></a></li>{{end}}</ul>{{end}}

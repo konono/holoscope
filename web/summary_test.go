@@ -48,6 +48,12 @@ func TestSummaryOfOneYear(t *testing.T) {
 	a.store.db.Exec("UPDATE history SET ended_at = ended_at + 7200 WHERE video_id = 'gap'")
 	a.store.db.Exec("UPDATE history SET title = '【歌枠】' WHERE video_id IN ('sat1', 'guest')")
 
+	// 今年の配信がまだなくても、前の年を選べる
+	for _, path := range []string{"/stats", "/stats/all"} {
+		_, body = b.do("GET", path, nil)
+		check(t, strings.Contains(body, fmt.Sprintf(`aria-current="page">%d年</a>`, time.Now().In(jst).Year())) && strings.Contains(body, ">2025年</a>"), path)
+	}
+
 	page := "/stats?member=" + oshi.ChannelID + "&year="
 	_, body = b.do("GET", page+"2025", nil)
 	text := strings.Join(strings.Fields(body), " ")
@@ -105,6 +111,71 @@ func TestSummaryShowsYouTubeNumbers(t *testing.T) {
 	check(t, strings.Contains(body, dateLabel(now.AddDate(0, 0, -20))+"から&#43;10,000人"), body)
 	check(t, strings.Contains(body, "watch?v=v2") && strings.Contains(body, "12,345人"), body)
 	check(t, comma(-1234567) == "-1,234,567" && comma(-123) == "-123" && comma(0) == "0" && comma(1000) == "1,000", "comma")
+}
+
+// 推し全体の表の数は、1人ずつの画面と同じになる
+func TestCompareFavorites(t *testing.T) {
+	a, b, _ := memberApp(t)
+	a.fakeSync("ok")
+	resp, _ := b.do("GET", "/stats/all", nil)
+	check(t, resp.StatusCode == http.StatusSeeOther, "there is nothing to compare without favorites")
+
+	first, second, added := a.server.members[0], a.server.members[1], a.server.members[2]
+	a.store.db.Exec("INSERT INTO favorites VALUES (1, ?)", first.ChannelID)
+	_, body := b.do("GET", "/stats", nil)
+	check(t, !strings.Contains(body, "/stats/all"), "one member needs no comparison")
+	a.store.db.Exec("INSERT INTO favorites VALUES (1, ?)", second.ChannelID)
+	_, body = b.do("GET", "/stats", nil)
+	check(t, strings.Contains(body, `href="/stats/all?year=`), body)
+
+	now := time.Now().In(jst)
+	start := time.Date(now.Year(), 1, 1, 0, 30, 0, 0, jst)
+	a.saveHistory("a1", first.Name, `[]`, start, time.Hour)
+	a.saveHistory("b1", second.Name, `["`+first.Name+`"]`, start, 5*time.Hour)
+	a.saveHistory("b2", second.Name, `[]`, start.Add(6*time.Hour), 2*time.Hour)
+	a.saveHistory("c1", added.Name, `[]`, start, time.Hour)
+	a.saveHistory("o1", "ホロライブ", `["`+first.Name+`"]`, start, time.Hour)
+	a.saveHistory("old", first.Name, `[]`, start.AddDate(-1, 1, 0), time.Hour)
+	a.store.db.Exec("UPDATE history SET ended_at = ended_at + 7200 WHERE video_id = 'c1'") // 終わった時刻が分からない
+	a.store.db.Exec("INSERT INTO subscribers VALUES (?, 1, 1, 50), (?, 2, 2, 2000000), (?, 2, 2, 30)", first.ChannelID, first.ChannelID, second.ChannelID)
+	a.store.db.Exec("INSERT INTO viewers VALUES ('b1', 1, ?, 1234), ('b1', 2, ?, 900)", second.ChannelID, second.ChannelID)
+
+	// rows は、表の行を、名前と数だけにして返す
+	rows := func(query string) (found []string) {
+		_, body := b.do("GET", "/stats/all"+query, nil)
+		_, body, _ = strings.Cut(body, "<tbody>")
+		body, _, _ = strings.Cut(body, "</tbody>")
+		for row := range strings.SplitSeq(body, "</tr>") {
+			row = regexp.MustCompile(`<small>.*?</small>`).ReplaceAllString(strings.ReplaceAll(row, "</td>", "|"), "")
+			if row = strings.Join(strings.Fields(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(row, "")), " "); row != "" {
+				_, row, _ = strings.Cut(row, " ") // 推しマーク
+				found = append(found, row)
+			}
+		}
+		return found
+	}
+	want := func(query string, rowsWanted ...string) {
+		t.Helper()
+		got := rows(query)
+		check(t, slices.Equal(got, rowsWanted), fmt.Sprintf("%s: %q, want %q", query, got, rowsWanted))
+	}
+	one, two := first.Name+"1|1|1|1|1|2,000,000|–まだ分かりません|", second.Name+"2|1|7|0|0|30|1,234|"
+	want("", two, one)
+	want("?by=days", one, two) // 同じ数なら、推しの順のまま
+	want("?by=guest", one, two)
+	want("?by=subscribers", one, two)
+	want("?by=viewers", two, one)
+	want("?by=unknown", two, one)
+	want("?by=hours&also="+added.ChannelID, two, one, added.Name+"1|1|–まだ分かりません|0|0|–まだ分かりません|–まだ分かりません|")
+	want(fmt.Sprintf("?by=subscribers&year=%d", now.Year()-1), first.Name+"1|1|1|0|0|", second.Name+"0|0|0|0|0|")
+
+	_, body = b.do("GET", "/stats/all?by=hours&also="+added.ChannelID, nil)
+	check(t, strings.Contains(body, `<rect width="100%"`) && strings.Contains(body, `<rect width="14%"`) && strings.Contains(body, `<rect width="0%"`), body)
+	for _, m := range []Member{first, second, added} {
+		link := html.UnescapeString(regexp.MustCompile(`/stats\?member=` + m.ChannelID + `[^"]*`).FindString(body))
+		_, page := b.do("GET", link, nil)
+		check(t, strings.Contains(page, "</h2>") && strings.Contains(page, m.Name+"の"), link)
+	}
 }
 
 // ホロジュールでの名前が違うメンバーも、同じ人として数える
