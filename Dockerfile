@@ -1,19 +1,9 @@
 # Web 版 (web/ と web_runner/) を1つのコンテナで動かす。Podman でも Docker でもビルドできる
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS source
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS web
 WORKDIR /src
 COPY web/go.mod web/go.sum ./
 RUN go mod download
 COPY web/ ./
-
-# サーバーを操作するコマンド。配布するものは .goreleaser.yml で作る。リリースを始める前の holoscopectl の upgrade がここを使う
-#   podman build --target ctl -o ~/.local/bin .
-FROM --platform=$BUILDPLATFORM source AS ctl-build
-ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /holoscopectl ./cmd/holoscopectl
-FROM scratch AS ctl
-COPY --from=ctl-build /holoscopectl /
-
-FROM --platform=$BUILDPLATFORM source AS web
 ARG TARGETOS TARGETARCH VERSION=
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /holoscope .
 
