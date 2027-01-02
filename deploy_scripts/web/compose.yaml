@@ -5,7 +5,7 @@ name: holoscope
 
 services:
   holoscope:
-    image: ghcr.io/konono/holoscope:0.2.0 # x-release-please-version
+    image: ghcr.io/konono/holoscope:0.3.0 # x-release-please-version
     env_file: holoscope.env
     ports:
       - "127.0.0.1:${PORT:-8080}:8080"
