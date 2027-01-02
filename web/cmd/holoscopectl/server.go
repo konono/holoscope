@@ -32,9 +32,9 @@ const (
 // server は、このプログラムを動かしているサーバー
 type server struct {
 	home, repo, settings, units, backups string
-	self                                 string // 更新する時に入れ替える、このプログラムの場所
+	self                                 string // 更新する時に置き換える、このプログラムの場所
 	program                              string // DB を扱う時に動かすプログラム。ふだんは self と同じ
-	work                                 string // 途中のファイルを置く場所
+	work                                 string // 一時ファイルを置く場所
 	keepWork                             bool   // 元に戻せなかった時は、直前のデータを残す
 	log                                  io.Writer
 }
@@ -75,7 +75,7 @@ func readSetting(path, key string) string {
 	return value
 }
 
-// writeFile は、本人だけが読めるファイルを作る。途中で失敗しても、前の内容を壊さない
+// writeFile は、所有者だけが読めるファイルを作る。途中で失敗しても、前の内容を壊さない
 func writeFile(path string, body []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -177,10 +177,10 @@ func (s *server) checkRepo(ctx context.Context) error {
 	return nil
 }
 
-// ready は、動かしてよいサーバーかを確かめる。引っ越しで止めたものを誤って動かすと、通知が二重に届く
+// ready は、動かしてよいサーバーかを確かめる。移行で止めたものを誤って動かすと、通知が二重に届く
 func (s *server) ready(ctx context.Context) error {
 	if exists(s.setting(stoppedFile)) {
-		return errors.New("stop で止めたサーバーです。動かし直すには start を使ってください。")
+		return errors.New("stop で止めたサーバーです。再開するには start を使ってください。")
 	}
 	return s.checkRepo(ctx)
 }
@@ -227,7 +227,7 @@ func (s *server) build(ctx context.Context) error {
 	if _, err := s.output(ctx, "podman", "build", "--build-arg", "VERSION="+version, "-t", image+":new", s.repo); err != nil {
 		return err
 	}
-	// /healthz では分からない、同期する側の問題を、入れ替える前に見つける
+	// /healthz では分からない、同期する側の問題を、切り替える前に見つける
 	_, err = s.output(ctx, "podman", "run", "--rm", "--pull", "never", "--network", "none",
 		"--entrypoint", "/app/.venv/bin/python", image+":new", "-c", "import web_runner.__main__")
 	return err
@@ -260,7 +260,7 @@ func (s *server) replaceSelf() error {
 	if err != nil {
 		return err
 	}
-	// 実行中のファイルには書き込めないので、新しいファイルと入れ替える
+	// 実行中のファイルには書き込めないので、新しいファイルで置き換える
 	next := s.self + ".new"
 	defer os.Remove(next)
 	if err := errors.Join(os.WriteFile(next, body, 0o755), os.Chmod(next, 0o755)); err != nil {
@@ -281,7 +281,7 @@ func (s *server) closeTunnel(ctx context.Context) error {
 	if err := os.Remove(unit); err != nil {
 		return err
 	}
-	s.say("トンネルを止めました")
+	s.say("トンネルを停止しました")
 	return s.systemctl(ctx, "daemon-reload")
 }
 
@@ -333,11 +333,11 @@ type before struct {
 	commit   string
 	services []string
 	image    string
-	db       string // 直前のデータの写し。データがなければ空
+	db       string // 直前のデータのコピー。データがなければ空
 	masked   bool
 }
 
-// replace は、アプリを止め、change を行い、build で作ったイメージで起動する。失敗したら、commit の版と直前のデータに戻す
+// replace は、アプリを止め、change を行い、build で作ったイメージで起動する。失敗したら、commit のバージョンと直前のデータに戻す
 func (s *server) replace(ctx context.Context, commit string, change func() error) error {
 	old := before{commit: commit, image: s.imageID(ctx, "current"), masked: s.masked(ctx)}
 	var err error
@@ -348,7 +348,7 @@ func (s *server) replace(ctx context.Context, commit string, change func() error
 	if err := s.copySettings(s.settings, saved); err != nil {
 		return s.undoCheckout(ctx, commit, err)
 	}
-	s.say("止めています")
+	s.say("停止しています")
 	// ここから先は、データを確かめるまで、前と同じ状態だと言える
 	hadData := true
 	err = func() error {
@@ -388,7 +388,7 @@ func (s *server) undoCheckout(ctx context.Context, commit string, problem error)
 	return errors.Join(problem, err)
 }
 
-// launch は、build で作ったイメージに入れ替えて起動する。others は、止める前に動いていたサービス
+// launch は、build で作ったイメージに切り替えて起動する。others は、止める前に動いていたサービス
 func (s *server) launch(ctx context.Context, others []string) error {
 	s.say("起動しています")
 	if _, err := s.output(ctx, "podman", "tag", image+":new", image+":current"); err != nil {
@@ -417,14 +417,14 @@ func (s *server) launch(ctx context.Context, others []string) error {
 	_, _ = s.output(ctx, "podman", "untag", image+":new", image+":new") // 残っていても困らない
 	linger, err := s.output(ctx, "loginctl", "show-user", strconv.Itoa(os.Getuid()), "-p", "Linger", "--value")
 	if err != nil || linger != "yes" {
-		s.say("サーバーからログアウトすると止まります。loginctl enable-linger を実行してください。")
+		s.say("サーバーからログアウトすると停止します。loginctl enable-linger を実行してください。")
 	}
 	return nil
 }
 
 // recover は、失敗した時に元の状態へ戻す。problem は失敗した理由
 func (s *server) recover(ctx context.Context, old before, hadData bool, problem error) error {
-	s.say("失敗したので、元に戻します")
+	s.say("失敗したため、元に戻します")
 	lost := func(err error) error {
 		s.keepWork = true
 		return errors.Join(problem, err, fmt.Errorf("元に戻せませんでした。直前のデータと設定は %s に残しています。", s.work))
@@ -438,7 +438,7 @@ func (s *server) recover(ctx context.Context, old before, hadData bool, problem 
 	if slices.Contains(services, appService) || slices.Contains(services, tunnelService) {
 		return lost(errors.New("止められませんでした。"))
 	}
-	// 版かデータがなかったサーバーには、入れた途中のものが残る。再起動しても動き出さないようにする
+	// バージョンかデータがなかったサーバーには、途中まで適用したものが残る。再起動しても起動しないようにする
 	fresh := old.image == "" || !hadData
 	var errs []error
 	try := func(err error) { errs = append(errs, err) }
@@ -462,16 +462,16 @@ func (s *server) recover(ctx context.Context, old before, hadData bool, problem 
 		return lost(err)
 	}
 	if fresh {
-		return fmt.Errorf("%w\n前の版かデータがないサーバーなので、止めたままにしました。", problem)
+		return fmt.Errorf("%w\n前のバージョンかデータがないサーバーなので、停止したままにしました。", problem)
 	}
 	if len(old.services) == 0 {
-		return fmt.Errorf("%w\n元と同じく、止めたままにしました。", problem)
+		return fmt.Errorf("%w\n元と同じく、停止したままにしました。", problem)
 	}
 	_ = s.systemctl(ctx, "reset-failed", old.services...) // 失敗していないものがあると、エラーになる
 	if err := s.systemctl(ctx, "start", old.services...); err != nil {
 		return lost(err)
 	}
-	return fmt.Errorf("%w\n元の版とデータに戻しました。", problem)
+	return fmt.Errorf("%w\n元のバージョンとデータに戻しました。", problem)
 }
 
 // findDatabase は、DB の場所を返す。なければ空を返す。確かめられない時は、ないことにせずエラーを返す
@@ -499,14 +499,14 @@ func (s *server) databasePath(ctx context.Context) (string, error) {
 	return filepath.Join(dir, dbFile), err
 }
 
-// database は、データの持ち主としてファイルを扱えるよう、podman unshare の中で自分自身を動かす
+// database は、データの所有者としてファイルを扱えるよう、podman unshare の中で自分自身を動かす
 func (s *server) database(ctx context.Context, action string, args ...string) (string, error) {
 	return s.output(ctx, "podman", append([]string{"unshare", s.program, databaseCommand, action}, args...)...)
 }
 
-// loadDatabase は、DB を path のものに入れ替える。アプリは先に止めておく
+// loadDatabase は、DB を path のもので置き換える。アプリは先に止めておく
 func (s *server) loadDatabase(ctx context.Context, path string) error {
-	// 新しいサーバーでは、コンテナを1度動かして、保存場所をアプリの持ち物にする。中身があれば何も変わらない
+	// 新しいサーバーでは、コンテナを1度動かして、保存場所の所有者をアプリにする。すでにファイルがあれば何も変わらない
 	tag := "new"
 	if s.imageID(ctx, tag) == "" {
 		tag = "current"

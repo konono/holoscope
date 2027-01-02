@@ -28,7 +28,7 @@ RUN UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy uv sync --locked --no-dev --no-c
     && find .venv -path '*/discovery_cache/documents/*' ! -name calendar.v3.json ! -name youtube.v3.json -delete
 COPY holoscope/ holoscope/
 COPY web_runner/ web_runner/
-# 手元で本人しか読めないファイルでも、実行する利用者が読めるようにする
+# ビルドする環境で所有者しか読めないファイルでも、実行する利用者が読めるようにする
 RUN chmod -R a+rX holoscope web_runner && .venv/bin/python -m compileall -q holoscope web_runner
 
 FROM docker.io/library/python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f

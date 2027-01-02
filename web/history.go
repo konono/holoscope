@@ -26,7 +26,7 @@ type broadcast struct {
 	Host    string   // ホロジュールでの名前
 	Guests  []string // 同上
 	Start   time.Time
-	Length  time.Duration // YouTube での時刻を優先し、なければ見立て。分からなければ0
+	Length  time.Duration // YouTube での時刻を優先し、なければ推定値。分からなければ0
 }
 
 func (b broadcast) cast() []string { return append([]string{b.Host}, b.Guests...) }

@@ -219,7 +219,7 @@ func TestLoadMembers(t *testing.T) {
 	}
 }
 
-// members.toml と画面の分類が食い違わず、全員がどこか1か所に並ぶ（兼任の白上フブキだけは2か所）
+// members.toml と画面の分類が一致し、全員がどこか1か所に並ぶ（兼任の白上フブキだけは2か所）
 func TestMembersAreGrouped(t *testing.T) {
 	members, err := LoadMembers("../holoscope/members.toml")
 	if err != nil {
@@ -265,7 +265,7 @@ func TestMembersAreGrouped(t *testing.T) {
 	check(t, last.Name == "そのほか" && len(last.Members) == 1 && last.Members[0].ChannelID == "new", "a new member should be selectable")
 }
 
-// 前の版で作られた DB が、データを失わずに更新される
+// 前のバージョンで作られた DB が、データを失わずに更新される
 func TestUpgradeDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
 	box, _ := NewBox(make([]byte, 32))
@@ -289,7 +289,7 @@ func TestUpgradeDatabase(t *testing.T) {
 	check(t, err == nil && token == "refresh" && err2 == nil && len(v.Destinations) == 0, "data should survive")
 }
 
-// 送り先が1つだった版の設定と、送信済みの記録を引き継ぐ
+// 送り先が1つだったバージョンの設定と、送信済みの記録を引き継ぐ
 func TestUpgradeToSeveralDestinations(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
 	box, _ := NewBox(make([]byte, 32))

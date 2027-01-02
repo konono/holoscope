@@ -1,9 +1,9 @@
 # holoscope
-hololive schdule export to calendar.
+Export the hololive schedule to your calendar.
 
 ## 概要
 
-holoscopeはholoviveの所属タレント(ホロメン)の予定をGoogle Calendarに登録し、Discordで通知してくれるアプリです。
+holoscopeはhololiveの所属タレント(ホロメン)の予定をGoogle Calendarに登録し、Discordで通知してくれるアプリです。
 
 動作環境は以下になります。
   - Python 3.13 (Linux/Mac、AWS Lambda)
@@ -38,11 +38,11 @@ Lambda 版とは独立していて、`holoscope/` のコードや設定には影
 
 YouTube API の利用枠 (1日10,000) を守るため、次のようにしています。
 
-- 自動の同期は必ず最新の情報を取得し、全員で使い回す
-- 手動の同期と推しの保存では、5分以内に取得した情報があれば使い回す。始められるのは1人1時間に10回まで
+- 自動の同期は必ず最新の情報を取得し、全員で再利用する
+- 手動の同期と推しの保存では、5分以内に取得した情報があれば再利用する。始められるのは1人1時間に10回まで
 - 1日の消費が5,000を超えたら、手動の同期では新しく取得しない
 
-カレンダーは `SYNC_THREADS` 人分 (初期値5、最大64) を同時に更新します。登録済みの予定を DB にも控え、変更がある人だけ Google につなぎます。控えは1日に1回、手動の同期では毎回、Google から読み直します。
+カレンダーは `SYNC_THREADS` 人分 (初期値5、最大64) を同時に更新します。登録済みの予定を DB にキャッシュし、変更がある人だけ Google に接続します。キャッシュは1日に1回、手動の同期では毎回、Google から再取得します。
 
 大人数での所要時間は、偽の Google を相手に測れます。
 
@@ -58,19 +58,19 @@ uv run python tests/load_web_runner.py --users 1000 --threads 5
 mise run web-init   # 暗号化キー入りの web/.env を作る
 mise run web        # http://localhost:8080 で起動
 mise run web-test   # テスト
-mise run web-css    # 画面のスタイルを作り直す
+mise run web-css    # 画面のスタイルを再ビルドする
 ```
 
-#### 手元のアプリを https://holosco.pe で試す (macOS)
+#### ローカルのアプリを https://holosco.pe で試す (macOS)
 
 公開した後と同じアドレスで、Google からの戻り先や HTTPS 専用の Cookie も含めて確かめられます。
 
 1. OAuth クライアントのリダイレクト URI に `https://holosco.pe/auth/callback` を追加する
 2. `mise run web` を止めて、`mise run web-https` を実行する (Google Chrome と Rust が必要。止めるには Ctrl+C)
 
-専用の Chrome のウィンドウが開き、その中だけで `holosco.pe` が手元のアプリにつながります。Mac の設定や、ふだんの Chrome には影響しません。データは `mise run web` と同じものを使います。作ったものは `web/data/https/` にあり、やめる時はフォルダごと消します。ほかに残るのは、最初のビルドで使った Rust のライブラリの控え (`~/.cargo`) だけです。
+専用の Chrome のウィンドウが開き、その中だけで `holosco.pe` がローカルのアプリにつながります。Mac の設定や、ふだんの Chrome には影響しません。データは `mise run web` と同じものを使います。生成したファイルは `web/data/https/` にあり、不要になったらフォルダごと削除します。ほかに残るのは、最初のビルドで使った Rust のライブラリのキャッシュ (`~/.cargo`) だけです。
 
-HTTPS の中継には、[sptth](https://github.com/Jxck/sptth) に、リダイレクトをそのままブラウザーへ返す修正 (`web/https/redirect.patch`) を当てて使います。
+HTTPS のプロキシには、[sptth](https://github.com/Jxck/sptth) に、リダイレクトをそのままブラウザーへ返す修正 (`web/https/redirect.patch`) を当てて使います。
 
 #### サーバーで動かす
 
@@ -88,44 +88,44 @@ Podman の場合は、サーバーの上で `holoscopectl` を使います。roo
 ```
 git clone https://github.com/konono/holoscope ~/gitrepo/holoscope
 mkdir -p ~/.local/bin
-podman build --target ctl -o ~/.local/bin ~/gitrepo/holoscope   # holoscopectl を入れる
-loginctl enable-linger                                          # ログアウトした後も動かす
+podman build --target ctl -o ~/.local/bin ~/gitrepo/holoscope   # holoscopectl をインストールする
+loginctl enable-linger                                          # ログアウトした後も実行し続ける
 holoscopectl setup                                              # ~/.config/holoscope/holoscope.env を作る。値を書く
 holoscopectl deploy                                             # ビルドして起動する
 ```
 
-動かし始めた後は、次のコマンドを使います。手元からは `ssh <サーバー> holoscopectl status` のように実行できます。
+起動した後は、次のコマンドを使います。別のマシンからは `ssh <サーバー> holoscopectl status` のように実行できます。
 
 ```
-holoscopectl status            # 版、動作、利用者の数
-holoscopectl deploy            # 設定を変えた後に、起動し直す
-holoscopectl backup            # データと設定の控えを作る
-holoscopectl upgrade           # main の最新版に更新する。holoscopectl も新しくなる
-holoscopectl restore <控え>    # 控えのデータに戻す。--settings で設定と秘密情報も戻す
-holoscopectl rollback <控え>   # 控えを作った時の版とデータに、両方とも戻す
+holoscopectl status            # バージョン、動作状況、利用者の数を表示する
+holoscopectl deploy            # 設定を変えた後に、再起動する
+holoscopectl backup            # データと設定をバックアップする
+holoscopectl upgrade           # main の最新バージョンに更新する。holoscopectl も更新する
+holoscopectl restore <file>    # データをバックアップの内容に戻す。--settings で設定と秘密情報も戻す
+holoscopectl rollback <file>   # アプリのバージョンとデータを、バックアップを作った時点に戻す
 ```
 
-`upgrade`、`restore`、`rollback` は、先に今のデータの控えを作り、失敗したら元の版とデータに自動で戻します。
+`upgrade`、`restore`、`rollback` は、先に今のデータをバックアップし、失敗したら元のバージョンとデータに自動で戻します。
 
-控えは、サーバーの `~/.local/share/holoscope/backups/` に置きます。サーバーが壊れると一緒に失うので、ときどき手元にも保存してください。
-
-```
-ssh <サーバー> holoscopectl backup - > 控え.tar.gz
-```
-
-控えには **`ENCRYPTION_KEY` などの秘密情報と利用者の情報が入る**ので、人に渡さず、要らなくなったら消してください。自動では消えません。7日より前のものがあれば、控えを作る時に知らせます。退会した人の情報と、YouTube の数値 (30日以内に消す決まり) も残っているためです。
-
-別のサーバーに引っ越す時は、今のサーバーを止めて最後の控えを取り、`setup` の前まで済ませた新しいサーバーで戻します。
+バックアップは、サーバーの `~/.local/share/holoscope/backups/` に保存します。サーバーの故障に備えて、定期的に別のマシンにも保存してください。
 
 ```
-ssh <元> holoscopectl stop - > 控え.tar.gz
-scp 控え.tar.gz <先>:
-ssh <先> holoscopectl restore --settings 控え.tar.gz
+ssh <サーバー> holoscopectl backup - > backup.tar.gz
 ```
 
-`stop` で止めたサーバーは、再起動しても動き出しません。動かし直すには、移した先を止めてから `holoscopectl start` を使います。両方を動かすと、通知が二重に届きます。
+バックアップには **`ENCRYPTION_KEY` などの秘密情報と利用者の情報が含まれる**ので、他人に渡さず、不要になったら削除してください。自動では削除しません。退会した人の情報と、YouTube の数値 (規約により30日以内に削除が必要) も含まれるため、7日より前のものがあれば、バックアップの作成時に知らせます。
 
-アプリの版は commit で、DB の形は別の番号で管理しています。更新した後の最初の起動で、アプリが足りない変更を順に DB に加えます。古い版は新しい形の DB では起動しないので、更新前に戻す時は、`upgrade` が最後に表示する `rollback` のコマンドを使います (更新した後に増えたデータは失われます)。
+別のサーバーに移行する時は、今のサーバーを停止して最後のバックアップを作り、新しいサーバーで復元します。新しいサーバーでは、先に上の手順を `loginctl enable-linger` まで済ませておきます。
+
+```
+ssh <移行元> holoscopectl stop - > backup.tar.gz
+scp backup.tar.gz <移行先>:
+ssh <移行先> holoscopectl restore --settings backup.tar.gz
+```
+
+`stop` で停止した holoscope は、サーバーを再起動しても起動しません。再開するには、移行先を停止してから `holoscopectl start` を実行します。両方を動かすと、通知が二重に届きます。
+
+アプリのバージョンは commit で、DB のスキーマは別のバージョン番号で管理しています。更新後の最初の起動時に、アプリが未適用のマイグレーションを順に実行します。古いバージョンのアプリは新しいスキーマの DB では起動しないので、更新前に戻す時は、`upgrade` が最後に表示する `rollback` のコマンドを使います (更新後に増えたデータは失われます)。
 
 インターネットへの公開には HTTPS が必要です。Cloudflare Tunnel を使う場合は、次のようにします。
 
@@ -133,9 +133,9 @@ ssh <先> holoscopectl restore --settings 控え.tar.gz
 2. トークンを渡す。Podman では `~/.config/holoscope/tunnel.env` に `TUNNEL_TOKEN=...` と書き、サーバーで `holoscopectl deploy` を実行する。Compose では `deploy_scripts/web/.env` に書き、`docker compose --profile tunnel up -d --build` を実行する
 3. Google Cloud の OAuth クライアントに、`<BASE_URL>/auth/callback` を登録する
 
-公開をやめる時は、Podman では `tunnel.env` を消して サーバーで `holoscopectl deploy` を実行します。Compose では `docker compose --profile tunnel stop tunnel` を実行します。
+公開をやめる時は、Podman では `tunnel.env` を削除し、サーバーで `holoscopectl deploy` を実行します。Compose では `docker compose --profile tunnel stop tunnel` を実行します。
 
-`mise run web-image` で、手元でイメージをビルドして動作を確かめられます。
+`mise run web-image` で、ローカルでイメージをビルドして動作を確かめられます。
 
 #### 管理画面
 
@@ -151,9 +151,9 @@ ssh <先> holoscopectl restore --settings 控え.tar.gz
 
 自動の同期のたびに、利用者がいなくても、全員分の配信を記録します。「配信中」(`/live`) と「まとめ」(`/stats`) の画面で使います。「まとめ」では、推しでないメンバーも一時的に追加して見られます。
 
-- **配信 (`history`):** 題名、誰の枠か、出演者、予定の開始、実際の開始、終了の見立て (`finished_at`)、配信時間 (`length`) を、ホロジュールの情報だけから入れる。期限なしで残す。配信中だと1回でも確認できたものを、配信として数える
-- **実際の開始と終了 (`exact_times`):** YouTube API の正確な時刻と、そこから決まる配信時間 (`length`)。「まとめ」ではこちらを優先する。`YOUTUBE_STATS_DAYS` 日の3分の2が過ぎたら自動で取り直して、残し続ける。取り直せないまま期限が来たら消し、代わりに `history` の見立てを使う。見立ては15分ごとの確認から決めるので、実際とは10分ほどずれることがある
-- **視聴中の人数と登録者数 (`viewers`、`subscribers`):** YouTube API の数。`YOUTUBE_STATS_DAYS` 日 (初期値29) を過ぎたら消す。バックアップには、写しが消えるまでに期限が来るものを入れない
+- **配信 (`history`):** タイトル、配信者、出演者、予定の開始時刻、実際の開始時刻、終了の推定時刻 (`finished_at`)、配信時間 (`length`) を、ホロジュールの情報だけから記録する。保存期限はない。配信中だと1回でも確認できたものを、配信として数える
+- **実際の開始と終了 (`exact_times`):** YouTube API の正確な時刻と、そこから決まる配信時間 (`length`)。「まとめ」ではこちらを優先する。`YOUTUBE_STATS_DAYS` 日の3分の2が過ぎたら自動で再取得して、保存し続ける。再取得できないまま期限が来たら削除し、代わりに `history` の推定値を使う。推定値は15分ごとの確認から求めるので、実際とは10分ほどずれることがある
+- **視聴中の人数と登録者数 (`viewers`、`subscribers`):** YouTube API の値。`YOUTUBE_STATS_DAYS` 日 (初期値29) を過ぎたら削除する。バックアップには、その保存期間中に期限が来るものを含めない
 
 YouTube の[規約](https://developers.google.com/youtube/terms/developer-policies)では、これらの数を30日を超えて保存することと、数を使ってチャンネルに順位を付けることが禁止されています。
 `YOUTUBE_STATS_DAYS` は、Google の審査で長期の保存が認められてから延ばします。延ばす前に消えた分は戻りません。
@@ -162,10 +162,10 @@ YouTube の[規約](https://developers.google.com/youtube/terms/developer-polici
 
 #### バックアップと異常通知
 
-DB は1日1回、`BACKUP_DIR` (初期値は DB と同じ場所の `backups/`) に写しを作り、7日で消します。
+DB は1日1回、`BACKUP_DIR` (初期値は DB と同じ場所の `backups/`) にバックアップし、7日後に削除します。
 ディスクの故障に備えるには、別のディスクやサーバーにもコピーしてください。`ENCRYPTION_KEY` がないと認証情報を復号できないため、鍵は別の場所に保管します。
 
-戻す時は、アプリを止め、DB の `-wal` と `-shm` を消してから、バックアップを DB のファイル名でコピーします。
+復元する時は、アプリを止め、DB の `-wal` と `-shm` を消してから、バックアップを DB のファイル名でコピーします。
 
 `ALERT_WEBHOOK_URL` を設定すると、次の異常と復旧を Discord に知らせます。
 
@@ -238,7 +238,7 @@ webhook_url = "YOUR DISCORD WEBHOOK URL"
 # alert_webhook_url = "..."  # 異常通知だけ別のチャンネルに送る場合
 
 # Googleの認証情報と状態をDynamoDBに保存する場合記述 (AWS Lambdaでは必須)
-# AWSの認証情報は書かない。Lambdaでは実行ロール、手元ではAWS_PROFILEを使う
+# AWSの認証情報は書かない。Lambdaでは実行ロール、ローカルではAWS_PROFILEを使う
 [aws]
 dynamodb_table = 'holoscope'　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　#　　　dynamodbのtable名　　- 変更不要
 dynamodb_hash_key_name = 'hashKey'         #　　　dynamodbのhash key　　- 変更不要

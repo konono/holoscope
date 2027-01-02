@@ -21,7 +21,7 @@ var (
 )
 
 // ParseWebhookURL は Discord の Webhook だけを受け付ける。
-// サーバーから任意の宛先へ送信させられるのを防ぐため、宛先は入力をそのまま使わず組み立て直す
+// サーバーから任意の URL へ送信させられるのを防ぐため、URL は入力をそのまま使わず組み立て直す
 func ParseWebhookURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {

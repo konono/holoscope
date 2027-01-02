@@ -93,13 +93,13 @@ func databaseInfo(ctx context.Context, path string, out io.Writer) error {
 			return err
 		}
 	}
-	_, err = fmt.Fprintf(out, "利用者 %d 人、配信の記録 %d 件 (DB の番号 %d)\n", users, history, version)
+	_, err = fmt.Fprintf(out, "利用者 %d 人、配信の記録 %d 件 (DB のスキーマバージョン %d)\n", users, history, version)
 	return err
 }
 
-// dumpDatabase は、動作中でも矛盾のない写しを作る。days は YouTube の数値を保存する日数で、0 ならすべてを入れる
+// dumpDatabase は、動作中でも整合性のあるコピーを作る。days は YouTube の数値を保存する日数で、0 ならすべてを入れる
 func dumpDatabase(ctx context.Context, path, copied string, days int) error {
-	// VACUUM INTO は空のファイルになら書き込める。本人だけが読めるように先に作る
+	// VACUUM INTO は空のファイルになら書き込める。所有者だけが読めるように先に作る
 	file, err := os.OpenFile(copied, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -129,7 +129,7 @@ func dumpDatabase(ctx context.Context, path, copied string, days int) error {
 	return errors.Join(db.Close(), file.Sync())
 }
 
-// dropOldNumbers は、アプリのバックアップ (web/backup.go) と同じく、控えより先に期限が来るものを除く
+// dropOldNumbers は、アプリのバックアップ (web/backup.go) と同じく、バックアップより先に期限が来るものを除く
 func dropOldNumbers(ctx context.Context, db *sql.DB, days int) error {
 	names, err := tables(ctx, db)
 	if err != nil {
@@ -164,7 +164,7 @@ func checkDatabase(ctx context.Context, db *sql.DB) error {
 	return db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&users)
 }
 
-// loadDatabase は、path を、確かめた next の写しと入れ替える
+// loadDatabase は、path を、検証済みの next で置き換える
 func loadDatabase(ctx context.Context, path, next string) error {
 	source, err := os.Open(next)
 	if err != nil {
@@ -172,7 +172,7 @@ func loadDatabase(ctx context.Context, path, next string) error {
 	}
 	defer source.Close()
 	dir := filepath.Dir(path)
-	file, err := os.CreateTemp(dir, ".holoscope-*.partial") // 本人だけが読める
+	file, err := os.CreateTemp(dir, ".holoscope-*.partial") // 所有者だけが読める
 	if err != nil {
 		return err
 	}
@@ -181,7 +181,7 @@ func loadDatabase(ctx context.Context, path, next string) error {
 	if _, err := io.Copy(file, source); err != nil {
 		return err
 	}
-	// アプリはコンテナの中の別の利用者で動くので、保存場所と同じ持ち主にする
+	// アプリはコンテナの中の別のユーザーで動くので、保存場所と同じ所有者にする
 	info, err := os.Stat(dir)
 	if err != nil {
 		return err

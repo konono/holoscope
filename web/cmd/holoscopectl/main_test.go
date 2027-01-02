@@ -47,7 +47,7 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// commit は、main に新しい版を足す。files は空のファイルとして加える
+// commit は、main に新しいバージョンを足す。files は空のファイルとして加える
 func (g *github) commit(title string, files ...string) {
 	g.t.Helper()
 	for _, name := range files {
@@ -171,7 +171,7 @@ func names(t *testing.T, dir string) string {
 	return strings.Join(list, " ")
 }
 
-// state は、動いているサービス、ソースの版、イメージの版、鍵、利用者を1行で返す
+// state は、動いているサービス、ソースのバージョン、イメージのバージョン、鍵、利用者を1行で返す
 func (h *host) state() string {
 	h.t.Helper()
 	version, err := h.git(context.Background(), "log", "-1", "--format=%s")
@@ -211,8 +211,8 @@ func TestBackupAndRestore(t *testing.T) {
 	write(t, old, "old")
 	h.must("backup")
 	saved := h.saved()
-	// 古い控えは知らせるだけで、消さない
-	if len(saved) != 2 || saved[0] != old || !strings.Contains(h.log.String(), "7日より前の控えが 1 個") {
+	// 古いバックアップは知らせるだけで、消さない
+	if len(saved) != 2 || saved[0] != old || !strings.Contains(h.log.String(), "7日より前のバックアップが 1 個") {
 		t.Fatalf("backups = %v\n%s", saved, h.log.String())
 	}
 	if info, _ := os.Stat(saved[1]); info.Mode().Perm() != 0o600 {
@@ -223,7 +223,7 @@ func TestBackupAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 控えを置いている間に期限が来る数値は入れない。DB の形の番号は残す
+	// バックアップを置いている間に期限が来る数値は入れない。DB のスキーマバージョンは残す
 	if got := query(t, in.path(dbFile), "SELECT (SELECT count(*) FROM viewers) || (SELECT group_concat(key) FROM runner_state) || (SELECT user_version FROM pragma_user_version)"); got != "1kept16" {
 		t.Errorf("numbers = %s", got)
 	}
@@ -231,7 +231,7 @@ func TestBackupAndRestore(t *testing.T) {
 	h.must("restore", saved[1])
 	h.expect(both + " / first / first / a / subaru")
 
-	// 標準出力には、控えだけを書く
+	// 標準出力には、バックアップだけを書く
 	h.must("backup", "-")
 	sent := filepath.Join(t.TempDir(), "sent.tar.gz")
 	write(t, sent, h.out.String())
@@ -239,11 +239,11 @@ func TestBackupAndRestore(t *testing.T) {
 	h.sql("UPDATE users SET name = 'changed'")
 	h.must("restore", sent)
 	h.expect(both + " / first / first / a / subaru")
-	if len(h.saved()) != count+1 { // 戻す前の控えが増える
+	if len(h.saved()) != count+1 { // 戻す前のバックアップが増える
 		t.Errorf("backups = %v", h.saved())
 	}
 	h.must("status")
-	if got := h.out.String(); !strings.Contains(got, "利用者 1 人、配信の記録 0 件 (DB の番号 16)") || !strings.Contains(got, "first") {
+	if got := h.out.String(); !strings.Contains(got, "利用者 1 人、配信の記録 0 件 (DB のスキーマバージョン 16)") || !strings.Contains(got, "first") {
 		t.Errorf("status = %s", got)
 	}
 }
@@ -253,7 +253,7 @@ type brokenPipe struct{}
 
 func (brokenPipe) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
-// 手元に送れなくても、サーバーの中には戻せる控えが残る
+// 接続元に送れなくても、サーバーの中には戻せるバックアップが残る
 func TestBackupSurvivesALostConnection(t *testing.T) {
 	for _, command := range []string{"backup", "stop"} {
 		t.Run(command, func(t *testing.T) {
@@ -303,7 +303,7 @@ func TestSetupAndDeploy(t *testing.T) {
 	h.must("deploy")
 	expect(both)
 	remove(t, h.setting(tunnelEnv))
-	// ビルドできなくても、公開は先に止める
+	// ビルドできなくても、公開は先に停止する
 	broken := filepath.Join(h.repo, "broken")
 	write(t, broken, "")
 	h.fails("cannot build", "deploy")
@@ -316,7 +316,7 @@ func TestSetupAndDeploy(t *testing.T) {
 	expect("holoscope")
 }
 
-// 続けて控えを作っても、前の控えを上書きしない
+// 連続してバックアップを作っても、前のバックアップを上書きしない
 func TestBackupsAreNeverReplaced(t *testing.T) {
 	h := newGitHub(t).server("a", "subaru")
 	bodies := map[string]string{}
@@ -331,7 +331,7 @@ func TestBackupsAreNeverReplaced(t *testing.T) {
 			bodies[path] = string(body)
 		}
 	}
-	// 作ったばかりの控えに戻しても、直前の控えがそれを置き換えない
+	// 作ったばかりのバックアップに戻しても、直前のバックアップがそれを置き換えない
 	h.must("restore", h.saved()[1])
 	if got := h.sql("SELECT name FROM users"); got != "2" || len(h.saved()) != 4 {
 		t.Errorf("name = %s, backups = %v", got, h.saved())
@@ -349,7 +349,7 @@ func TestRestoreChecksTheBackupFirst(t *testing.T) {
 	body, _ := os.ReadFile(saved)
 	broken := filepath.Join(t.TempDir(), "broken.tar.gz")
 	write(t, broken, string(body[:len(body)/2]))
-	b.fails("控えを読めません", "restore", "--settings", broken)
+	b.fails("バックアップを読めません", "restore", "--settings", broken)
 	b.expect(want)
 	if len(b.saved()) != 0 {
 		t.Error("saved a backup for a broken one")
@@ -367,7 +367,7 @@ func TestRestoreChecksTheBackupFirst(t *testing.T) {
 func TestUpgrade(t *testing.T) {
 	g := newGitHub(t)
 	h := g.server("a", "subaru")
-	// 一時的に足したサービスも、止めてから動かし直す
+	// 一時的に足したサービスも、止めてから再起動する
 	write(t, filepath.Join(h.units, "holoscope-collect.container"), "")
 	write(t, h.file("active", "holoscope-collect.service"), "")
 	h.must("upgrade")
@@ -376,7 +376,7 @@ func TestUpgrade(t *testing.T) {
 	}
 	g.commit("second")
 	h.yes = false
-	h.fails("やめました", "upgrade")
+	h.fails("中止しました", "upgrade")
 	h.in = strings.NewReader("y\n")
 	h.must("upgrade")
 	h.expect("holoscope holoscope-collect holoscope-tunnel / second / second / a / subaru")
@@ -425,7 +425,7 @@ func TestInterruptedUpgradeGoesBack(t *testing.T) {
 		}
 		cancel()
 	}()
-	if err := h.ctl.run(ctx, []string{"upgrade"}); err == nil || !strings.Contains(err.Error(), "元の版とデータに戻しました") {
+	if err := h.ctl.run(ctx, []string{"upgrade"}); err == nil || !strings.Contains(err.Error(), "元のバージョンとデータに戻しました") {
 		t.Errorf("err = %v", err)
 	}
 	h.expect(want)
@@ -457,7 +457,7 @@ func TestRollback(t *testing.T) {
 	if !strings.Contains(h.log.String(), "holoscopectl rollback "+saved) {
 		t.Errorf("log = %s", h.log.String())
 	}
-	h.sql("UPDATE users SET name = 'okayu'; ALTER TABLE users ADD COLUMN extra") // 新しい版が、DB の形を変えた
+	h.sql("UPDATE users SET name = 'okayu'; ALTER TABLE users ADD COLUMN extra") // 新しいバージョンが、DB のスキーマを変えた
 	after := h.state()
 
 	broken := filepath.Join(h.repo, "broken")
@@ -466,7 +466,7 @@ func TestRollback(t *testing.T) {
 	h.expect(after)
 	remove(t, broken)
 	write(t, h.file("crash-once"), "")
-	h.fails("元の版とデータに戻しました", "rollback", saved)
+	h.fails("元のバージョンとデータに戻しました", "rollback", saved)
 	h.expect(after)
 	if got := h.sql("SELECT count(*) FROM pragma_table_info('users')"); got != "2" {
 		t.Errorf("columns = %s", got)
@@ -504,14 +504,14 @@ func TestMoveToAnotherServer(t *testing.T) {
 	a.fails("動いていません", "stop")
 	a.expect(stopped)
 	a.must("status")
-	if !strings.Contains(a.out.String(), "止めています") {
+	if !strings.Contains(a.out.String(), "停止中") {
 		t.Errorf("status = %s", a.out.String())
 	}
 	a.must("start")
 	a.expect(both + " / first / first / a / subaru")
 	a.fails("stop で止めた", "start")
 
-	// 止めた所に、引っ越し先から戻ってこられる
+	// 停止したサーバーに、移行先から戻せる
 	a.must("stop")
 	b.sql("UPDATE users SET name = 'korone'")
 	b.must("stop")
@@ -523,21 +523,21 @@ func TestMoveToAnotherServer(t *testing.T) {
 func TestFailedStopStartsAgain(t *testing.T) {
 	h := newGitHub(t).server("a", "subaru")
 	want := h.state()
-	write(t, h.backups, "not a directory") // 控えを保存できない
-	h.fails("動かし直しました", "stop")
+	write(t, h.backups, "not a directory") // バックアップを保存できない
+	h.fails("再起動しました", "stop")
 	h.expect(want)
 	if got := names(t, h.file("masked")); got != "" || exists(h.setting(stoppedFile)) {
 		t.Errorf("masked = %s", got)
 	}
 }
 
-// 止めたサーバーへの復元に失敗しても、動き出さない
+// 止めたサーバーへの復元に失敗しても、起動しない
 func TestFailedRestoreKeepsAStoppedServerStopped(t *testing.T) {
 	h := newGitHub(t).server("a", "subaru")
 	h.must("stop")
 	want := h.state()
 	write(t, h.file("crash-once"), "")
-	h.fails("止めたまま", "restore", h.saved()[0])
+	h.fails("停止したまま", "restore", h.saved()[0])
 	h.expect(want)
 	if got := names(t, h.file("masked")); got != both {
 		t.Errorf("masked = %s", got)
@@ -546,7 +546,7 @@ func TestFailedRestoreKeepsAStoppedServerStopped(t *testing.T) {
 	h.expect(both + want)
 }
 
-// 版かデータがなかったサーバーでは、失敗した時に途中のものが残るので、再起動しても動かないようにする
+// バージョンかデータがなかったサーバーでは、失敗した時に途中まで適用したものが残るので、再起動しても起動しないようにする
 func TestFailedRestoreToANewServer(t *testing.T) {
 	for _, has := range []string{"nothing", "data", "image"} {
 		t.Run(has, func(t *testing.T) {
@@ -561,7 +561,7 @@ func TestFailedRestoreToANewServer(t *testing.T) {
 				write(t, b.setting(appEnv), "ENCRYPTION_KEY=old\n")
 			}
 			write(t, b.file("crash-once"), "")
-			b.fails("止めたまま", "restore", "--settings", a.saved()[0])
+			b.fails("停止したまま", "restore", "--settings", a.saved()[0])
 			if got := names(t, b.file("active")) + "/" + names(t, b.file("masked")); got != "/"+both {
 				t.Errorf("active / masked = %s", got)
 			}
