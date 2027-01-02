@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,4 +165,34 @@ func TestLegalPages(t *testing.T) {
 	check(t, strings.Contains(contact, `href="mailto:help@example.com">`), "a mail link must not leave an empty tab")
 	_, body = b.do("GET", "/policy", nil)
 	check(t, strings.Contains(body, `href="mailto:help@example.com"`), body)
+}
+
+func TestPlainHTTPIsSentToHTTPS(t *testing.T) {
+	get := func(base, proto, path string) *http.Response {
+		a := newApp(t)
+		a.config.BaseURL, _ = url.Parse(base)
+		r := httptest.NewRequest("GET", path, nil)
+		r.Host = "other.example"
+		if proto != "" {
+			r.Header.Set("X-Forwarded-Proto", proto)
+		}
+		w := httptest.NewRecorder()
+		a.Config.Handler.ServeHTTP(w, r)
+		return w.Result()
+	}
+	for path, want := range map[string]string{
+		"/help?a=1&b=2":  "https://holosco.pe/help?a=1&b=2",
+		"//evil.example": "https://holosco.pe//evil.example",
+		"/a%2Fb":         "https://holosco.pe/a%2Fb",
+	} {
+		resp := get("https://holosco.pe", "http", path)
+		check(t, resp.StatusCode == 308 && resp.Header.Get("Location") == want, resp.Header.Get("Location"))
+	}
+	// 中継の https と、コンテナの中からの確認は、そのまま通す
+	for _, proto := range []string{"https", ""} {
+		resp := get("https://holosco.pe", proto, "/healthz")
+		check(t, resp.StatusCode == 200 && resp.Header.Get("Strict-Transport-Security") != "", proto)
+	}
+	resp := get("http://localhost:8080", "http", "/healthz")
+	check(t, resp.StatusCode == 200 && resp.Header.Get("Strict-Transport-Security") == "", "local use over http must keep working")
 }
