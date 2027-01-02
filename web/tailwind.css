@@ -213,6 +213,22 @@
   .stats dt { @apply text-sm text-muted-foreground; }
   .stats dd { @apply text-2xl font-semibold tracking-tight tabular-nums; }
 
+  .stats dd small { @apply mx-0.5 text-sm font-normal text-muted-foreground; }
+
+  .chips .chosen { background-color: color-mix(in oklab, var(--member, var(--color-primary)) 38%, var(--color-card)); @apply font-semibold ring-1 ring-foreground; }
+  .counts li { @apply flex items-baseline justify-between gap-4 border-b py-1.5 last:border-b-0; }
+  .counts b { @apply shrink-0 font-semibold tabular-nums; }
+  /* 曜日と時間帯。濃いほど多い。数も書くので、色だけには頼らない */
+  .heat-wrap { @apply relative px-2 pb-5 sm:px-5; }
+  .heat { @apply w-full table-fixed border-separate border-spacing-0.5 text-center text-sm tabular-nums; }
+  .heat th { @apply text-[0.6875rem] whitespace-nowrap sm:text-xs font-medium text-muted-foreground; }
+  .heat th:first-child { @apply w-6; }
+  .heat td { @apply h-9 rounded-sm bg-muted; }
+  .heat [data-level="1"] { background-color: color-mix(in oklab, var(--color-primary) 14%, var(--color-card)); }
+  .heat [data-level="2"] { background-color: color-mix(in oklab, var(--color-primary) 28%, var(--color-card)); }
+  .heat [data-level="3"] { background-color: color-mix(in oklab, var(--color-primary) 42%, var(--color-card)); }
+  .heat [data-level="4"] { @apply bg-primary font-semibold text-primary-foreground; }
+
   .table-wrap { @apply overflow-x-auto; }
   .table-wrap table { @apply w-full text-left text-sm whitespace-nowrap; }
   .table-wrap th { @apply h-10 px-3 font-medium text-muted-foreground first:pl-6 last:pr-6; }

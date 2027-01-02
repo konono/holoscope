@@ -254,8 +254,33 @@ class Store:
             (0 if sent else 1, webhook_id, *key, self.owner))
 
     @locked
-    def clean(self):
-        self.db.execute('DELETE FROM soon_sent WHERE start_at < ?', (int(time.time()) - 86400,))
+    def clean(self, stats_days):
+        now = int(time.time())
+        oldest = now - stats_days * 86400
+        self.db.execute('DELETE FROM soon_sent WHERE start_at < ?', (now - 86400,))
+        self.db.execute('DELETE FROM viewers WHERE at < ?', (oldest,))
+        self.db.execute('DELETE FROM subscribers WHERE at < ?', (oldest,))
+        # 直近の取得結果にも同じ数が入っている。使うのは1時間までなので、新しく取得しない間も残さない
+        self.db.execute("DELETE FROM runner_state WHERE key IN ('snapshot', 'catalog')"
+                        " AND json_extract(value, '$.fetched_at') < ?", (now - 86400,))
+
+    @locked
+    def save_numbers(self, at, viewers, subscribers):
+        """視聴中の人数は取得するたびに、登録者数は1日に1件だけ記録する"""
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            self.db.executemany(
+                'INSERT OR REPLACE INTO viewers (video_id, channel_id, count, at) VALUES (?, ?, ?, ?)',
+                [(*row, at) for row in viewers])
+            self.db.executemany(
+                'INSERT INTO subscribers (channel_id, count, day, at) VALUES (?, ?, ?, ?)'
+                ' ON CONFLICT DO UPDATE SET count = excluded.count, at = excluded.at'
+                ' WHERE excluded.at > at',
+                [(*row, (at + 9 * 3600) // 86400, at) for row in subscribers])
+            self.db.execute('COMMIT')
+        except BaseException:
+            self.db.execute('ROLLBACK')
+            raise
 
     @locked
     def save_history(self, videos, seen_at):

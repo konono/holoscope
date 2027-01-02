@@ -151,6 +151,24 @@ var migrations = []string{
 		seen_at INTEGER NOT NULL
 	) STRICT, WITHOUT ROWID;
 	CREATE INDEX history_start_at ON history(start_at);`,
+	// YouTube が公開している数。規約で保存期間が決まっているため、YOUTUBE_STATS_DAYS を過ぎたものは web_runner が消す。
+	// viewers は視聴中の人数、subscribers は登録者数で、day は日本時間の日付 (1970年からの日数)
+	`CREATE TABLE viewers (
+		video_id TEXT NOT NULL,
+		at INTEGER NOT NULL,
+		channel_id TEXT NOT NULL,
+		count INTEGER NOT NULL,
+		PRIMARY KEY (video_id, at)
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX viewers_at ON viewers(at);
+	CREATE INDEX viewers_channel_id ON viewers(channel_id, count);
+	CREATE TABLE subscribers (
+		channel_id TEXT NOT NULL,
+		day INTEGER NOT NULL,
+		at INTEGER NOT NULL,
+		count INTEGER NOT NULL,
+		PRIMARY KEY (channel_id, day)
+	) STRICT, WITHOUT ROWID;`,
 }
 
 type User struct {
@@ -165,6 +183,8 @@ type User struct {
 type Store struct {
 	db  *sql.DB
 	box *Box
+	// statsLifetime は、設定の YOUTUBE_STATS_DAYS
+	statsLifetime time.Duration
 }
 
 func OpenStore(path string, box *Box) (*Store, error) {
@@ -184,7 +204,7 @@ func OpenStore(path string, box *Box) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db, box}
+	s := &Store{db: db, box: box}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)

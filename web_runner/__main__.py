@@ -61,7 +61,7 @@ class Runner:
         with self.locks_kept(), ThreadPoolExecutor(self.threads) as self.notifications, \
                 ThreadPoolExecutor(self.threads) as users:
             counts = Counter(users.map(self.sync, self.store.oldest_first(user_ids)))
-        self.store.clean()
+        self.store.clean(int(self.env.get('YOUTUBE_STATS_DAYS') or 29))
         self.source.save()
         log.info(f'results: {dict(counts)}, YouTube quota used today: {self.source.quota.used}')
         self.report_health()

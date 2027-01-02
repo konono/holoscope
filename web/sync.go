@@ -37,6 +37,9 @@ type Stream struct {
 	// Host は配信するチャンネル、Members は出演する推し。この項目ができる前の同期の結果では空になる
 	Host    Member
 	Members []Member
+	// Viewers は視聴中の人数で、分からなければ0。Note は、おすすめする理由
+	Viewers int
+	Note    string
 }
 
 // Own は、推しが自分のチャンネルで配信するなら true

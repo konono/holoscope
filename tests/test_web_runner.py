@@ -44,6 +44,7 @@ class FakeYoutube:
     def __init__(self, videos):
         self.data = {v['id']: v for v in videos}
         self.calls = []
+        self.subscribers = {}
 
     def _list(self, kind, items, ids):
         ids = ids.split(',')
@@ -55,7 +56,8 @@ class FakeYoutube:
         return SimpleNamespace(list=lambda id, part: self._list('videos', self.data, id))
 
     def channels(self):
-        channels = {c: {'id': c, 'snippet': {'customUrl': f'@handle{n}'}}
+        channels = {c: {'id': c, 'snippet': {'customUrl': f'@handle{n}'},
+                        'statistics': self.subscribers.get(c, {})}
                     for n, c in enumerate(MEMBERS.values()) if c != GONE}
         return SimpleNamespace(list=lambda id, part: self._list('channels', channels, id))
 
@@ -110,6 +112,8 @@ class World:
         self.videos, self.calendars, self.sent = [], {}, []
         self.holodule = None
         self.schedule = []
+        self.subscribers = {}
+        self.env = {}
         self.youtube = None
         self.disconnected = set()
 
@@ -174,7 +178,9 @@ class World:
     def run(self, *user_ids, fresh=True, resend=None):
         self.sent.clear()
         self.youtube = FakeYoutube(self.videos)
-        env = {'DATABASE_PATH': str(self.path), 'ENCRYPTION_KEY': base64.b64encode(KEY).decode(),
+        self.youtube.subscribers = self.subscribers
+        env = {**self.env, 'DATABASE_PATH': str(self.path),
+               'ENCRYPTION_KEY': base64.b64encode(KEY).decode(),
                'YOUTUBE_API_KEY': 'k', 'GOOGLE_CLIENT_ID': 'i', 'GOOGLE_CLIENT_SECRET': 's',
                'ALERT_WEBHOOK_URL': 'https://discord.example/admin', 'ALLOWED_EMAILS': 'X@example.com'}
         with patch.object(runner, 'build', return_value=self.youtube), \
@@ -589,3 +595,47 @@ def test_late_answers_do_not_undo_the_history(world):
         slow.save_history(seen(2), late)
     assert tuple(world.db.execute('SELECT state, live_at, ended_at, seen_at FROM history').fetchone()) == (
         1, 100, 300, 300)
+
+
+def test_numbers_are_kept_for_the_configured_days(world):
+    def rows(table):
+        return [tuple(r) for r in world.db.execute(f'SELECT * FROM {table} ORDER BY at, 1')]
+
+    def run(after):
+        with patch('web_runner.source.time.time', return_value=now + after), \
+                patch('web_runner.store.time.time', return_value=now + after):
+            world.run(1)
+
+    now = int(arrow.get('2027-01-02T14:59:00+00:00').timestamp())  # 日本時間の23時59分
+    began = arrow.get(now).isoformat()
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU, actualStartTime=began, concurrentViewers='1234'),
+                    video(vid(2), SUBARU, actualStartTime=began),  # 人数を公開していない
+                    video(vid(4), SUBARU, actualStartTime=began, concurrentViewers=None),
+                    video(vid(3), KORONE, actualStartTime=began, actualEndTime=began,
+                          concurrentViewers='9')]
+    world.subscribers = {OKAYU: {'subscriberCount': '2000000'}, SUBARU: {'hiddenSubscriberCount': True}}
+    run(0)
+    assert rows('viewers') == [(vid(1), now, OKAYU, 1234)]
+    day = (now + 9 * 3600) // 86400
+    assert rows('subscribers') == [(OKAYU, day, now, 2000000)]
+    assert {s['id']: s['viewers'] for s in world.state('catalog')['streams']} == {
+        vid(1): 1234, vid(2): None, vid(3): None, vid(4): None}
+    # 同じ日は上書きし、日本時間で日付が変わると増える
+    run(30)
+    run(60)
+    assert [r[1:3] for r in rows('subscribers')] == [(day, now + 30), (day + 1, now + 60)]
+    world.env['YOUTUBE_STATS_DAYS'] = '100'
+    run(99 * 86400)
+    assert len(rows('viewers')) == 4
+    del world.env['YOUTUBE_STATS_DAYS']  # 設定がなければ、規約の30日を超えない
+    later = 99 * 86400 + 900
+    run(later)
+    assert [r[1] for r in rows('viewers')] == [now + 99 * 86400, now + later]
+    assert all(r[2] > now + 70 * 86400 for r in rows('subscribers'))
+    # 新しく取得しなくなっても、どこにも残らない
+    with patch('web_runner.store.time.time', return_value=later + now + 30 * 86400):
+        world.run(resend=False)
+    assert rows('viewers') == rows('subscribers') == []
+    left = world.db.execute('SELECT key, value FROM runner_state').fetchall()
+    assert 'quota' in dict(left) and 'iewers' not in str(left) and 'subscribers' not in str(left)

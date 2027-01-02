@@ -24,6 +24,7 @@ type catalogStream struct {
 	Host     string   `json:"host"`
 	Channel  string   `json:"channel"`
 	Mentions []string `json:"mentions"`
+	Viewers  int      `json:"viewers"` // 分からなければ0
 	// members は、出演する推し
 	members []string
 }
@@ -31,6 +32,29 @@ type catalogStream struct {
 // shown は、ホームに出す配信なら true を返す。web_runner の home_streams と同じ判定
 func (s catalogStream) shown(now time.Time) bool {
 	return s.Ended || s.Live || s.Start > now.Unix()
+}
+
+type catalog struct {
+	FetchedAt int64           `json:"fetched_at"`
+	Streams   []catalogStream `json:"streams"`
+}
+
+// readCatalog は、最後に取得した全員分の配信を返す。古くて使えない時は、どちらも空にする
+func readCatalog(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (saved catalog, err error) {
+	var value []byte
+	err = db.QueryRowContext(ctx, "SELECT value FROM runner_state WHERE key = 'catalog'").Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return catalog{}, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(value, &saved)
+	}
+	if err != nil || time.Since(time.Unix(saved.FetchedAt, 0)) > catalogLifetime {
+		return catalog{}, err
+	}
+	return saved, nil
 }
 
 // chooseStreams は、推しの配信とコラボを選ぶ。holoscope の importer と同じ選び方にするので、終わった配信も含む
@@ -70,20 +94,9 @@ func common(ids, favorites []string) []string {
 // rechooseStreams は、同期を待たずに、取得済みの配信からホームに出すものを選び直す。
 // カレンダーには触らない。この後の同期が、正確な結果で置き換える
 func rechooseStreams(ctx context.Context, tx *sql.Tx, userID int64, favorites []string) error {
-	var saved struct {
-		FetchedAt int64           `json:"fetched_at"`
-		Streams   []catalogStream `json:"streams"`
-	}
-	var value []byte
-	err := tx.QueryRowContext(ctx, "SELECT value FROM runner_state WHERE key = 'catalog'").Scan(&value)
-	if err == nil {
-		err = json.Unmarshal(value, &saved)
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	saved, err := readCatalog(ctx, tx)
+	if err != nil {
 		return err
-	}
-	if time.Since(time.Unix(saved.FetchedAt, 0)) > catalogLifetime {
-		saved.Streams = nil
 	}
 	listed := map[string]bool{}
 	for _, stream := range saved.Streams {

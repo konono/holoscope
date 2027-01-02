@@ -62,6 +62,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	store.statsLifetime = config.StatsLifetime
 	defer store.Close()
 
 	runner := NewRunner(config, store)

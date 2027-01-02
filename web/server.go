@@ -83,7 +83,7 @@ type page struct {
 
 func (s *Server) Handler() http.Handler {
 	e := echo.New()
-	e.Renderer = renderer{template.Must(template.New("").Funcs(template.FuncMap{"announcement": s.announcement, "tagURL": tagURL, "now": time.Now}).
+	e.Renderer = renderer{template.Must(template.New("").Funcs(template.FuncMap{"announcement": s.announcement, "tagURL": tagURL, "now": time.Now, "comma": comma}).
 		ParseFS(templateFiles, "templates/*.html"))}
 	e.HTTPErrorHandler = s.handleError
 
@@ -111,6 +111,8 @@ func (s *Server) Handler() http.Handler {
 	member := e.Group("", s.requireUser)
 	member.POST("/calendar", s.createCalendar)
 	member.POST("/sync", s.syncNow)
+	member.GET("/live", s.live)
+	member.GET("/matome", s.summary)
 	member.GET("/oshi", s.favorites)
 	member.POST("/oshi", s.saveFavorites)
 	member.GET("/notifications", s.notifications)
@@ -203,11 +205,22 @@ func (s *Server) renderHome(c *echo.Context, status int, p page) error {
 	if p.Message == "" {
 		p.Message = noticeErrors[c.QueryParam("done")]
 	}
+	saved, err := readCatalog(c.Request().Context(), s.store.db)
+	if err != nil {
+		return err
+	}
+	viewers := map[string]int{}
+	for _, stream := range saved.Streams {
+		viewers[stream.ID] = stream.Viewers
+	}
 	// 保存してあるのはチャンネル ID だけなので、名前や推しマークを補う
 	for _, streams := range [][]Stream{state.Coming.Streams, state.Past.Streams} {
 		for i := range streams {
 			stream := &streams[i]
 			stream.Host = s.member(stream.Host.ChannelID)
+			if stream.Live {
+				stream.Viewers = viewers[stream.VideoID]
+			}
 			for j, m := range stream.Members {
 				stream.Members[j] = s.member(m.ChannelID)
 			}
