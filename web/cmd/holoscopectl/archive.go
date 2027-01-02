@@ -90,16 +90,16 @@ func (s *server) saveBackup(ctx context.Context, db string, days int) (string, e
 	// ssh で実行した時に、接続元のマシンに保存したと誤解されないようにする
 	host, err := os.Hostname()
 	if err != nil {
-		host = "ホスト名は不明"
+		host = "unknown host"
 	}
-	s.say("サーバー (%s) にバックアップを保存しました:\n  %s", host, path)
+	s.say("Saved a backup on this server (%s):\n  %s", host, path)
 	return path, s.reportOld(time.Now().Add(-backupAge))
 }
 
 // open は、バックアップが最後まで読め、必要なものが入っていることを確かめて、内容を展開する
 func (s *server) open(ctx context.Context, path string) (contents, error) {
 	broken := func(err error) (contents, error) {
-		return contents{}, fmt.Errorf("バックアップを読めません: %w", err)
+		return contents{}, fmt.Errorf("cannot read the backup: %w", err)
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -127,7 +127,7 @@ func (s *server) open(ctx context.Context, path string) (contents, error) {
 		switch name := filepath.Clean(header.Name); name {
 		case dbFile, appEnv, tunnelEnv, commitFile:
 			if header.Typeflag != tar.TypeReg {
-				return broken(fmt.Errorf("%s がファイルではありません", name))
+				return broken(fmt.Errorf("%s is not a regular file", name))
 			}
 			target, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 			if err != nil {
@@ -146,7 +146,7 @@ func (s *server) open(ctx context.Context, path string) (contents, error) {
 	commit, _ := os.ReadFile(filepath.Join(dir, commitFile))
 	env, _ := os.ReadFile(filepath.Join(dir, appEnv))
 	if len(bytes.TrimSpace(commit)) == 0 || len(env) == 0 || !exists(filepath.Join(dir, dbFile)) {
-		return contents{}, errors.New("バックアップに必要なファイルが入っていません。")
+		return contents{}, errors.New("the backup is missing required files")
 	}
 	db, err := openDatabase(filepath.Join(dir, dbFile))
 	if err != nil {
@@ -171,7 +171,7 @@ func (s *server) reportOld(limit time.Time) error {
 		}
 	}
 	if count > 0 {
-		s.say("7日より前のバックアップが %d 個あります。退会した人の情報も残っているので、不要になったら削除してください: %s", count, s.backups)
+		s.say("Backups older than 7 days: %d. They still contain data of deleted accounts. Delete the ones you no longer need: %s", count, s.backups)
 	}
 	return nil
 }

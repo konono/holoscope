@@ -131,8 +131,18 @@ func fakePodman(home string, args []string) error {
 	case "untag":
 		return os.Remove(filepath.Join(images, strings.TrimPrefix(last, image+":")))
 	case "ps":
-		fmt.Println("holoscope (Up)")
-		return nil
+		files, err := os.ReadDir(filepath.Join(home, "active"))
+		for _, f := range files {
+			used := image + ":current"
+			if f.Name() == tunnelService {
+				used = "docker.io/cloudflare/cloudflared@sha256:" + strings.Repeat("0123456789abcdef", 4)
+			}
+			fmt.Printf("%s|Up|%s\n", strings.TrimSuffix(f.Name(), ".service"), used)
+		}
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
 	}
 	return fmt.Errorf("podman %v", args)
 }
