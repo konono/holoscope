@@ -102,7 +102,7 @@ class WebCalendar(GoogleCalendarUtils):
 
     def __init__(self, calendar_id, connect, saved=None):
         self.calendar_id = calendar_id
-        self.enable_actual_end_time = False
+        self.enable_actual_end_time = True
         self.connect = connect
         self.reused = saved is not None
         self.items = dict(saved or {})
