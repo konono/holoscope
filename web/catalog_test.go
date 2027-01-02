@@ -64,12 +64,13 @@ func TestRechosenStreamsMatchTheSync(t *testing.T) {
 		catalogStream{ID: "ended", Title: "A", Start: past, Ended: true, Host: first},
 		// 終わった自分の枠と同じ時刻のコラボは、同期でも除かれる
 		catalogStream{ID: "collab", Title: "B", Start: past, Live: true, Host: "other", Mentions: []string{first}},
-		// 取得した時は未来だったが、もう開始時刻を過ぎている
-		catalogStream{ID: "passed", Title: "C", Start: past + 60, Host: first},
+		// 予定の時刻を過ぎても始まらない配信は、しばらく残す
+		catalogStream{ID: "late", Title: "C", Start: past + 60, Host: first},
+		catalogStream{ID: "never", Title: "E", Start: past - 4*3600, Host: first},
 		catalogStream{ID: "live", Title: "D", Start: past + 120, Live: true, Started: past + 125, Host: first})
 	a.choose(b)
 	check(t, a.count(fmt.Sprintf("streams WHERE started_at = %d", past+125)) == 1, "the real start time is kept")
 	_, body := b.do("GET", "/", nil)
 	check(t, strings.Contains(body, "配信開始から2分"), body)
-	check(t, a.count("streams") == 2 && a.count("streams WHERE video_id = 'live'") == 1 && a.count("streams WHERE video_id = 'ended' AND ended") == 1, "the collab and the unconfirmed stream should be left out")
+	check(t, a.count("streams") == 3 && a.count("streams WHERE video_id = 'late' AND NOT live") == 1 && a.count("streams WHERE video_id = 'live'") == 1 && a.count("streams WHERE video_id = 'ended' AND ended") == 1, "the collab and the stream that never started should be left out")
 }

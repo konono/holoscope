@@ -13,6 +13,9 @@ import (
 // 定期の同期が止まっていた時などに、これより古い取得結果は使わない
 const catalogLifetime = 30 * time.Minute
 
+// 予定の時刻を過ぎても始まらない配信を、ホームに残す時間。web_runner の LATE_HOURS と同じ
+const lateStart = 3 * time.Hour
+
 // catalogStream は、web_runner が最後に取得した配信。誰の推しかに関係なく全員分がある
 type catalogStream struct {
 	ID       string   `json:"id"`
@@ -31,7 +34,7 @@ type catalogStream struct {
 
 // shown は、ホームに出す配信なら true を返す。web_runner の home_streams と同じ判定
 func (s catalogStream) shown(now time.Time) bool {
-	return s.Ended || s.Live || s.Start > now.Unix()
+	return s.Ended || s.Live || s.Start > now.Add(-lateStart).Unix()
 }
 
 type catalog struct {
@@ -133,7 +136,6 @@ func rechooseStreams(ctx context.Context, tx *sql.Tx, userID int64, favorites []
 	}
 	now := time.Now()
 	for _, stream := range chosen {
-		// 一覧を取得してから始まったはずの配信は、配信中かどうかが分からないので、同期に任せる
 		if !stream.shown(now) {
 			continue
 		}
