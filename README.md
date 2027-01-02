@@ -108,7 +108,7 @@ holoscopectl rollback <file>   # アプリのバージョンとデータを、�
 
 新しいバージョンは次の手順で公開します。アプリのコンテナと `holoscopectl` は同じバージョンになります。
 
-1. `feat:` か `fix:` で始まる commit を main に入れる。release-please がリリース用の PR を作り、変更点をまとめる
+1. 題が `feat:` か `fix:` で始まる PR を main にマージする。release-please がリリース用の PR を作り、変更点をまとめる。題にこれがないとリリースされないことがある
 2. その PR をマージする。CI が `holoscopectl` を GitHub Releases に、コンテナを `ghcr.io/konono/holoscope` に公開する
 
 設定とデータは、サーバーの次の場所にあります。設定の原本はサーバーのファイルで、秘密情報を含むため、リポジトリには入れません。

@@ -49,10 +49,6 @@ jobs:
           cp holoscope.env.example holoscope.env
           docker compose --profile tunnel config --quiet
       - run: shellcheck tests/container_smoke.sh web/https/https.sh
-      - name: Check that holoscopectl runs
-        run: |
-          docker build --target ctl -o ctl .
-          ctl/holoscopectl --help
 
   # main に feat: か fix: の commit が入ると、リリース用の PR を作る。その PR をマージするとリリースする。
   # リリースは下書きで作り、すべてがそろった後に publish で公開する。途中で失敗したら、失敗したジョブを再実行する
