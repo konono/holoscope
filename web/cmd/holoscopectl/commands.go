@@ -131,9 +131,11 @@ func (c *ctl) send(path string) error {
 		return err
 	}
 	defer file.Close()
-	if _, err := io.Copy(c.out, file); err != nil {
+	size, err := io.Copy(c.out, file)
+	if err != nil {
 		return fmt.Errorf("バックアップを転送できませんでした。サーバーの中には保存しています: %w", err)
 	}
+	c.say("同じバックアップを標準出力にも書き出しました (%d バイト)。「> ファイル名」を付けて実行した場合は、そのファイルに保存されています。", size)
 	return nil
 }
 

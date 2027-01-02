@@ -87,7 +87,12 @@ func (s *server) saveBackup(ctx context.Context, db string, days int) (string, e
 	if err != nil {
 		return "", err
 	}
-	s.say("バックアップを保存しました: %s", path)
+	// ssh で実行した時に、接続元のマシンに保存したと誤解されないようにする
+	host, err := os.Hostname()
+	if err != nil {
+		host = "ホスト名は不明"
+	}
+	s.say("サーバー (%s) にバックアップを保存しました:\n  %s", host, path)
 	return path, s.reportOld(time.Now().Add(-backupAge))
 }
 

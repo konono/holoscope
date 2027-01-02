@@ -232,9 +232,17 @@ func TestBackupAndRestore(t *testing.T) {
 	h.expect(both + " / first / first / a / subaru")
 
 	// 標準出力には、バックアップだけを書く
+	h.log.Reset()
 	h.must("backup", "-")
 	sent := filepath.Join(t.TempDir(), "sent.tar.gz")
 	write(t, sent, h.out.String())
+	// どちらのマシンに保存したかが分かる
+	host, _ := os.Hostname()
+	for _, want := range []string{"サーバー (" + host + ")", fmt.Sprintf("標準出力にも書き出しました (%d バイト)", h.out.Len())} {
+		if !strings.Contains(h.log.String(), want) {
+			t.Errorf("%q is not in %s", want, h.log.String())
+		}
+	}
 	count := len(h.saved())
 	h.sql("UPDATE users SET name = 'changed'")
 	h.must("restore", sent)
