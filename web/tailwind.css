@@ -234,6 +234,29 @@
   .chips .chosen { background-color: color-mix(in oklab, var(--member, var(--color-primary)) 38%, var(--color-card)); @apply font-semibold ring-1 ring-foreground; }
   .counts li { @apply flex items-baseline justify-between gap-4 border-b py-1.5 last:border-b-0; }
   .counts b { @apply shrink-0 font-semibold tabular-nums; }
+  /* 推し全体の表。狭い画面では横に動かす。推しの列は動かさない */
+  .compare thead th { @apply scroll-mt-24 scroll-ml-40; } /* 並び替えた後も、その列が見えるようにする */
+  .compare th:first-child { @apply sticky left-0 z-1 bg-card max-sm:pl-4; }
+  .compare td, .compare thead th:not(:first-child) { @apply text-right; }
+  .compare td, .compare tbody th { @apply py-1; }
+  .compare a { @apply inline-flex min-h-9 items-center gap-1 underline-offset-4 hover:underline; }
+  .compare thead span { @apply text-[0.625rem]; }
+  .compare [aria-sort] { @apply text-primary; }
+  .compare tbody th { @apply font-medium text-foreground; }
+  .compare small { @apply ml-0.5 text-xs text-muted-foreground; }
+
+  /* 推し全体の統計。PC では上の段に3つ、次の段からは2つずつ並べる */
+  .boards { @apply grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-6 lg:gap-6; }
+  .boards > section { @apply min-w-0 self-stretch max-lg:sm:first:col-span-2 lg:col-span-3 lg:nth-[-n+3]:col-span-2; }
+  .board { @apply grid grid-cols-[auto_1fr_auto] gap-x-3 text-sm; }
+  .board li { @apply col-span-3 grid grid-cols-subgrid items-center; }
+  .board > li > a { @apply max-w-36 py-1.5 leading-5 wrap-anywhere underline-offset-4 hover:underline sm:py-1; }
+  .board b a { @apply inline-block py-1.5 text-primary underline underline-offset-4 sm:py-1; }
+  .compare td a { @apply gap-0 text-primary underline; }
+  .board b { @apply text-right font-semibold whitespace-nowrap tabular-nums; }
+  .board small { @apply ml-0.5 text-xs font-normal text-muted-foreground; }
+  .board .bar { @apply block h-2 w-full rounded-full bg-muted; }
+  .board .bar rect { fill: color-mix(in oklab, var(--member, var(--color-primary)) 75%, var(--color-foreground)); }
   /* 曜日と時間帯。濃いほど多い。数も書くので、色だけには頼らない */
   .heat-wrap { @apply relative px-2 pb-5 sm:px-5; }
   .heat { @apply w-full table-fixed border-separate border-spacing-0.5 text-center text-sm tabular-nums; }
@@ -245,7 +268,7 @@
   .heat [data-level="3"] { background-color: color-mix(in oklab, var(--color-primary) 42%, var(--color-card)); }
   .heat [data-level="4"] { @apply bg-primary font-semibold text-primary-foreground; }
 
-  .table-wrap { @apply overflow-x-auto; }
+  .table-wrap { @apply relative overflow-x-auto; } /* relative がないと、中の sr-only がページの幅を広げる */
   .table-wrap table { @apply w-full text-left text-sm whitespace-nowrap; }
   .table-wrap th { @apply h-10 px-3 font-medium text-muted-foreground first:pl-6 last:pr-6; }
   .table-wrap td { @apply border-t px-3 py-2.5 tabular-nums first:pl-6 last:pr-6; }

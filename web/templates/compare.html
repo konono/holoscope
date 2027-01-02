@@ -1,0 +1,29 @@
+{{template "header" .}}
+<h1 class="mb-6">推しの統計</h1>
+{{template "stats-tabs" .}}
+<div class="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+  <div><h2 class="text-xl">推し全体の{{.Year}}年</h2><p class="hint mt-1">{{if .Years}}{{.Start}}から記録した配信の統計です。{{end}}表の見出しを押すと並び替えられます。名前を押すとその人の統計、回数を押すと配信の一覧が見られます。</p></div>
+  {{if gt (len .Years) 1}}<nav class="tabs mb-0" aria-label="年">{{range .Years}}<a class="tab" href="/stats/all?year={{.}}{{with $.AlsoIDs}}&amp;also={{.}}{{end}}"{{if eq . $.Year}} aria-current="page"{{end}}>{{.}}年</a>{{end}}</nav>{{end}}
+</div>
+<div class="card table-wrap compare" tabindex="0" role="region" aria-label="推し全体の表">
+<table>
+  <thead><tr>{{range .Columns}}<th scope="col" id="by-{{.Key}}"{{with .Sort}} aria-sort="{{.}}"{{end}}><a href="{{.Link}}">{{.Label}}<span aria-hidden="true">{{if eq .Sort "descending"}}▼{{else if eq .Sort "ascending"}}▲{{else}}↕{{end}}</span></a></th>{{end}}</tr></thead>
+  <tbody>{{range .Rows}}<tr><th scope="row"><a href="{{.Link}}">{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</a></th>{{range .Values}}<td>{{template "count" .}}</td>{{end}}</tr>
+  {{end}}</tbody>
+</table>
+</div>
+<h2 class="mt-10 mb-4 text-xl">項目ごとのグラフ</h2>
+<div class="boards">{{range .Boards}}
+  <section class="card card-content"><h3 class="mb-2 font-semibold">{{.Label}}</h3>
+    <ol class="board">{{range .Top}}{{template "board-row" .}}{{end}}</ol>
+    {{with .Rest}}<details class="mt-2"><summary class="cursor-pointer py-2 text-sm text-primary">ほかの{{len .}}人を見る</summary><ol class="board">{{range .}}{{template "board-row" .}}{{end}}</ol></details>{{end}}
+    {{with .Note}}<p class="hint mt-3">{{.}}</p>{{end}}
+  </section>{{end}}
+</div>
+{{template "footer" .}}
+
+{{define "board-row"}}<li data-member="{{.ChannelID}}"><a href="{{.Link}}">{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</a><svg class="bar" aria-hidden="true"><rect width="{{.Width}}%" height="100%"/></svg><b>{{template "count" .Value}}</b></li>{{end}}
+
+{{define "count"}}{{if .Link}}<a href="{{.Link}}">{{comma .Count}}<small>{{.Unit}}</small></a>{{else if .Known}}{{comma .Count}}<small>{{.Unit}}</small>{{else}}<span aria-hidden="true">–</span><span class="sr-only">まだ分かりません</span>{{end}}{{end}}
+
+{{define "stats-tabs"}}{{if .Several}}<nav class="tabs" aria-label="統計の見方"><a class="tab" href="/stats?year={{.Year}}{{with .AlsoIDs}}&amp;also={{.}}{{end}}"{{if eq .Title "推しの統計"}} aria-current="page"{{end}}>1人ずつ</a><a class="tab" href="/stats/all?year={{.Year}}{{with .AlsoIDs}}&amp;also={{.}}{{end}}"{{if eq .Title "推し全体の統計"}} aria-current="page"{{end}}>推し全体</a></nav>{{end}}{{end}}
