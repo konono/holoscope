@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # サーバー上で実行し、今のソースをビルドして起動し直す。root は不要。初回は設定ファイルを作って終わる
 #   deploy.sh             ビルドして入れ替える
+#   deploy.sh --build     ビルドして確かめるだけ。動いているものは変えない
 #   deploy.sh --rollback  1つ前のイメージに戻す (DB は戻さない)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -15,6 +16,16 @@ if [ "${1:-}" = --rollback ]; then
   podman tag "$image:previous" "$image:current"
   systemctl --user restart holoscope
   echo "Rolled back"
+  exit
+fi
+
+build() {
+  podman build --build-arg VERSION="$(git rev-parse --short HEAD)" -t "$image:new" ../../..
+  # /healthz では分からない、同期する側の問題を、入れ替える前に見つける
+  podman run --rm --network none --entrypoint /app/.venv/bin/python "$image:new" -c 'import web_runner.__main__'
+}
+if [ "${1:-}" = --build ]; then
+  build
   exit
 fi
 
@@ -38,7 +49,7 @@ if [ ! -e "$settings/tunnel.env" ] && [ -e "$units/holoscope-tunnel.container" ]
   echo "Stopped the tunnel"
 fi
 
-podman build --build-arg VERSION="$(git rev-parse --short HEAD)" -t "$image:new" ../../..
+build
 id() { podman image inspect -f '{{.Id}}' "$1" 2>/dev/null || true; }
 # 同じ内容でもう一度実行しても、1つ前のイメージを失わないようにする
 if [ -n "$(id "$image:current")" ] && [ "$(id "$image:current")" != "$(id "$image:new")" ]; then
