@@ -215,7 +215,7 @@ func (s *Server) renderHome(c *echo.Context, status int, p page) error {
 		viewers[stream.ID] = stream.Viewers
 	}
 	// 保存してあるのはチャンネル ID だけなので、名前や推しマークを補う
-	for _, streams := range [][]Stream{state.Coming.Streams, state.Past.Streams} {
+	for _, streams := range [][]Stream{state.Coming, state.Past} {
 		for i := range streams {
 			stream := &streams[i]
 			stream.Host = s.member(stream.Host.ChannelID)
