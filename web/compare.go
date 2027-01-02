@@ -5,40 +5,63 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/labstack/echo/v5"
 )
 
-// comparePage は、推し全体を1つの表に並べる画面
+// comparePage は、推し全体の数を、並び替えられる表と、項目ごとのグラフで見せる画面
 type comparePage struct {
 	summaryPage
-	By       int // 並べる順に使う Measures の番号
-	Measures []measure
-	Rows     []compareRow
-	Untimed  bool // 終わった時刻が分からず、時間に入っていない配信がある
+	Columns []column // 表の見出し。最初は推しの名前
+	Rows    []compareRow
+	Boards  []board
 }
 
-type measure struct{ Key, Label, Unit string }
-
-var (
-	yearMeasures = []measure{{"streams", "配信", "回"}, {"days", "配信した日", "日"}, {"hours", "配信した時間", "時間"},
-		{"guest", "ほかの人の配信に出演", "回"}, {"official", "公式チャンネルに出演", "回"}}
-	// YouTube が公開している数。今の値なので、今年の画面だけに出す
-	nowMeasures = []measure{{"subscribers", "登録者数", "人"}, {"viewers", "最多の視聴人数", "人"}}
-)
+// column は、表の見出し。Sort は、この列で並べている時の aria-sort の値
+type column struct{ Key, Label, Link, Sort string }
 
 type compareRow struct {
 	Member
-	Values []int // Measures と同じ順。まだ分からない数は unknown
-	Width  int   // 並べる順に使う数の、いちばん多い人に対する割合 (%)
+	Link   string // その人の統計
+	Values []value
 }
 
-const unknown = -1
+// board は、1つの項目の多い順の一覧。Rest は、はじめは畳んでおく分
+type board struct {
+	Label, Note string
+	Top, Rest   []boardRow
+}
+
+type boardRow struct {
+	compareRow
+	value
+	Width int // いちばん多い人に対する割合 (%)
+}
+
+// value は、まだ分からない数なら Count が unknown になる
+type value struct {
+	Count int
+	Unit  string
+}
+
+func (v value) Known() bool { return v.Count != unknown }
+
+// measure は、比べる項目。counts は、メンバーの順
+type measure struct {
+	key, label, unit, note string
+	counts                 []int
+}
+
+const (
+	unknown   = -1
+	shownRows = 10
+)
 
 func (s *Server) compare(c *echo.Context) error {
-	ctx := c.Request().Context()
 	loaded, err := s.loadSummary(c)
 	if err != nil {
 		return err
@@ -47,46 +70,138 @@ func (s *Server) compare(c *echo.Context) error {
 	if len(shown) == 0 {
 		return c.Redirect(http.StatusSeeOther, "/stats")
 	}
-	broadcasts, err := s.broadcasts(ctx, loaded.Year, shown...)
+	measures, err := s.measures(c.Request().Context(), loaded.Year, shown)
 	if err != nil {
 		return err
 	}
-	p := comparePage{summaryPage: loaded, Measures: yearMeasures}
+	p := comparePage{summaryPage: loaded}
 	p.Title = "推し全体の統計"
-	var subscribers, viewers map[string]int
-	if p.Year == time.Now().In(jst).Year() {
-		p.Measures = slices.Concat(yearMeasures, nowMeasures)
-		if subscribers, viewers, err = s.store.AllNumbers(ctx); err != nil {
-			return err
+	link := func(path string, more ...string) string {
+		query := url.Values{"year": {strconv.Itoa(p.Year)}}
+		if ids := p.AlsoIDs(); ids != "" {
+			query.Set("also", ids)
 		}
+		for i := 0; i < len(more); i += 2 {
+			query.Set(more[i], more[i+1])
+		}
+		return path + "?" + query.Encode()
 	}
-	p.By = max(0, slices.IndexFunc(p.Measures, func(m measure) bool { return m.Key == c.QueryParam("by") }))
+	for i, m := range shown {
+		row := compareRow{Member: m, Link: link("/stats", "member", m.ChannelID)}
+		for _, v := range measures {
+			row.Values = append(row.Values, value{v.counts[i], v.unit})
+		}
+		p.Rows = append(p.Rows, row)
+	}
+	for i, m := range measures {
+		p.Boards = append(p.Boards, newBoard(m, p.Rows, i))
+	}
 
-	known := func(numbers map[string]int, id string) int {
-		if n, ok := numbers[id]; ok {
-			return n
-		}
-		return unknown
+	// 数は多い順から、推しは選ぶ画面と同じ順から始め、もう一度押すと逆にする
+	by := slices.IndexFunc(measures, func(m measure) bool { return m.key == c.QueryParam("by") })
+	reverse := c.QueryParam("order") == "reverse"
+	p.Columns = []column{{Key: "oshi", Label: "推し"}}
+	for _, m := range measures {
+		p.Columns = append(p.Columns, column{Key: m.key, Label: m.label})
 	}
-	tallies := s.tallies(broadcasts)
-	for _, m := range shown {
-		t := cmp.Or(tallies[m.ChannelID], &tally{})
-		hours := t.Hours()
-		if t.Streams > 0 && t.Timed == 0 {
-			hours = unknown
+	for i := range p.Columns {
+		order := "first"
+		if i-1 == by {
+			p.Columns[i].Sort = "ascending"
+			if (i > 0) != reverse {
+				p.Columns[i].Sort = "descending"
+			}
+			if !reverse {
+				order = "reverse"
+			}
 		}
-		p.Untimed = p.Untimed || t.Streams > t.Timed
-		values := []int{t.Streams, t.Days(), hours, t.Guest, t.Official, known(subscribers, m.ChannelID), known(viewers, m.ChannelID)}
-		p.Rows = append(p.Rows, compareRow{Member: m, Values: values[:len(p.Measures)]})
+		p.Columns[i].Link = link("/stats/all", "by", p.Columns[i].Key, "order", order) + "#by-" + p.Columns[i].Key
 	}
-	// 同じ数なら、推しの順のままにする
-	slices.SortStableFunc(p.Rows, func(a, b compareRow) int { return cmp.Compare(b.Values[p.By], a.Values[p.By]) })
-	if most := p.Rows[0].Values[p.By]; most > 0 {
-		for i := range p.Rows {
-			p.Rows[i].Width = max(0, p.Rows[i].Values[p.By]) * 100 / most
-		}
+	switch {
+	case by >= 0:
+		sortRows(p.Rows, by, reverse)
+	case reverse:
+		slices.Reverse(p.Rows)
 	}
 	return c.Render(http.StatusOK, "compare.html", p)
+}
+
+// sortRows は、column 番目の数の多い順か、reverse なら少ない順に並べる。同じ数は元の順のまま、分からない数はいつも最後にする
+func sortRows(rows []compareRow, column int, reverse bool) {
+	slices.SortStableFunc(rows, func(a, b compareRow) int {
+		x, y := a.Values[column], b.Values[column]
+		if !reverse || !x.Known() || !y.Known() {
+			return cmp.Compare(y.Count, x.Count)
+		}
+		return cmp.Compare(x.Count, y.Count)
+	})
+}
+
+func newBoard(m measure, members []compareRow, column int) board {
+	sorted := slices.Clone(members)
+	sortRows(sorted, column, false)
+	most := max(1, sorted[0].Values[column].Count)
+	rows := make([]boardRow, len(sorted))
+	for i, r := range sorted {
+		rows[i] = boardRow{r, r.Values[column], max(0, r.Values[column].Count) * 100 / most}
+	}
+	top := min(len(rows), shownRows)
+	return board{m.label, m.note, rows[:top], rows[top:]}
+}
+
+// measures は、members の1年分の数を、項目ごとに返す
+func (s *Server) measures(ctx context.Context, year int, members []Member) ([]measure, error) {
+	broadcasts, err := s.broadcasts(ctx, year, members...)
+	if err != nil {
+		return nil, err
+	}
+	var found []measure
+	add := func(key, label, unit string, count func(id string) int) {
+		m := measure{key: key, label: label, unit: unit}
+		for _, member := range members {
+			m.counts = append(m.counts, count(member.ChannelID))
+		}
+		found = append(found, m)
+	}
+	tallies, untimed := s.tallies(broadcasts), false
+	tallied := func(count func(t *tally) int) func(id string) int {
+		return func(id string) int { return count(cmp.Or(tallies[id], &tally{})) }
+	}
+	add("streams", "配信", "回", tallied(func(t *tally) int { return t.Streams }))
+	add("days", "配信した日", "日", tallied(func(t *tally) int { return t.Days() }))
+	add("hours", "配信した時間", "時間", tallied(func(t *tally) int {
+		untimed = untimed || t.Streams > t.Timed
+		if t.Streams > 0 && t.Timed == 0 {
+			return unknown
+		}
+		return t.Hours()
+	}))
+	if untimed {
+		found[len(found)-1].note = "終わった時刻が分かる配信だけの合計です。"
+	}
+	add("guest", "ほかの人の配信に出演", "回", tallied(func(t *tally) int { return t.Guest }))
+	add("official", "公式チャンネルに出演", "回", tallied(func(t *tally) int { return t.Official }))
+
+	// YouTube が公開している数は今の値なので、今年だけに出す
+	if year != time.Now().In(jst).Year() {
+		return found, nil
+	}
+	subscribers, viewers, err := s.store.AllNumbers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	known := func(numbers map[string]int) func(id string) int {
+		return func(id string) int {
+			if n, ok := numbers[id]; ok {
+				return n
+			}
+			return unknown
+		}
+	}
+	add("subscribers", "登録者数", "人", known(subscribers))
+	add("viewers", "最多の視聴人数", "人", known(viewers))
+	found[len(found)-1].note = "最近の配信でいちばん多かった時の数です。"
+	return found, nil
 }
 
 // tallies は、配信か出演をした全員の回数などを、チャンネル ID ごとに数える

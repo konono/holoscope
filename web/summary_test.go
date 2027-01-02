@@ -140,42 +140,84 @@ func TestCompareFavorites(t *testing.T) {
 	a.store.db.Exec("INSERT INTO subscribers VALUES (?, 1, 1, 50), (?, 2, 2, 2000000), (?, 2, 2, 30)", first.ChannelID, first.ChannelID, second.ChannelID)
 	a.store.db.Exec("INSERT INTO viewers VALUES ('b1', 1, ?, 1234), ('b1', 2, ?, 900)", second.ChannelID, second.ChannelID)
 
-	// rows は、表の行を、名前と数だけにして返す
-	rows := func(query string) (found []string) {
+	// 項目ごとに、名前と数を画面の順に返す
+	boards := func(query string) map[string]string {
 		_, body := b.do("GET", "/stats/all"+query, nil)
-		_, body, _ = strings.Cut(body, "<tbody>")
-		body, _, _ = strings.Cut(body, "</tbody>")
-		for row := range strings.SplitSeq(body, "</tr>") {
-			row = regexp.MustCompile(`<small>.*?</small>`).ReplaceAllString(strings.ReplaceAll(row, "</td>", "|"), "")
-			if row = strings.Join(strings.Fields(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(row, "")), " "); row != "" {
-				_, row, _ = strings.Cut(row, " ") // 推しマーク
-				found = append(found, row)
+		found := map[string]string{}
+		for _, section := range regexp.MustCompile(`(?s)<h3[^>]*>(.*?)</h3>.*?</section>`).FindAllStringSubmatch(body, -1) {
+			rows := ""
+			for _, row := range regexp.MustCompile(`(?s)</span> ([^<]*)</a>.*?width="(\d+)%".*?<b>(.*?)</b>`).FindAllStringSubmatch(section[0], -1) {
+				rows += row[1] + " " + regexp.MustCompile(`<[^>]*>`).ReplaceAllString(row[3], "") + " " + row[2] + "/"
 			}
+			found[section[1]] = rows
 		}
 		return found
 	}
-	want := func(query string, rowsWanted ...string) {
-		t.Helper()
-		got := rows(query)
-		check(t, slices.Equal(got, rowsWanted), fmt.Sprintf("%s: %q, want %q", query, got, rowsWanted))
+	one, two, three := first.Name, second.Name, added.Name
+	got := boards("?also=" + added.ChannelID)
+	for label, want := range map[string]string{
+		"配信":         two + " 2回 100/" + one + " 1回 50/" + three + " 1回 50/",
+		"配信した日":      one + " 1日 100/" + two + " 1日 100/" + three + " 1日 100/", // 同じ数なら、推しの順のまま
+		"配信した時間":     two + " 7時間 100/" + one + " 1時間 14/" + three + " –まだ分かりません 0/",
+		"ほかの人の配信に出演": one + " 1回 100/" + two + " 0回 0/" + three + " 0回 0/",
+		"公式チャンネルに出演": one + " 1回 100/" + two + " 0回 0/" + three + " 0回 0/",
+		"登録者数":       one + " 2,000,000人 100/" + two + " 30人 0/" + three + " –まだ分かりません 0/",
+		"最多の視聴人数":    two + " 1,234人 100/" + one + " –まだ分かりません 0/" + three + " –まだ分かりません 0/",
+	} {
+		check(t, got[label] == want, fmt.Sprintf("%s: %q, want %q", label, got[label], want))
 	}
-	one, two := first.Name+"1|1|1|1|1|2,000,000|–まだ分かりません|", second.Name+"2|1|7|0|0|30|1,234|"
-	want("", two, one)
-	want("?by=days", one, two) // 同じ数なら、推しの順のまま
-	want("?by=guest", one, two)
-	want("?by=subscribers", one, two)
-	want("?by=viewers", two, one)
-	want("?by=unknown", two, one)
-	want("?by=hours&also="+added.ChannelID, two, one, added.Name+"1|1|–まだ分かりません|0|0|–まだ分かりません|–まだ分かりません|")
-	want(fmt.Sprintf("?by=subscribers&year=%d", now.Year()-1), first.Name+"1|1|1|0|0|", second.Name+"0|0|0|0|0|")
+	got = boards(fmt.Sprintf("?year=%d", now.Year()-1))
+	check(t, len(got) == 5 && got["配信"] == one+" 1回 100/"+two+" 0回 0/", fmt.Sprint(got))
 
-	_, body = b.do("GET", "/stats/all?by=hours&also="+added.ChannelID, nil)
-	check(t, strings.Contains(body, `<rect width="100%"`) && strings.Contains(body, `<rect width="14%"`) && strings.Contains(body, `<rect width="0%"`), body)
+	_, body = b.do("GET", "/stats/all?also="+added.ChannelID, nil)
+	check(t, strings.Contains(body, "終わった時刻が分かる配信だけ") && !strings.Contains(body, "人を見る"), body)
 	for _, m := range []Member{first, second, added} {
-		link := html.UnescapeString(regexp.MustCompile(`/stats\?member=` + m.ChannelID + `[^"]*`).FindString(body))
+		link := html.UnescapeString(regexp.MustCompile(`/stats\?[^"]*member=` + m.ChannelID + `[^"]*`).FindString(body))
 		_, page := b.do("GET", link, nil)
-		check(t, strings.Contains(page, "</h2>") && strings.Contains(page, m.Name+"の"), link)
+		check(t, strings.Contains(page, m.Name+"の"+strconv.Itoa(now.Year())+"年</h2>") && strings.Contains(page, added.Name), link)
 	}
+
+	// 表は、見出しを押すたびに、その列の多い順と少ない順を切り替える。分からない数はいつも最後にする
+	table := func(link string) (names []string, links map[string]string) {
+		_, body := b.do("GET", link, nil)
+		head, rows, _ := strings.Cut(body, "<tbody>")
+		for _, m := range regexp.MustCompile(`<th scope="row"><a[^>]*>.*?</span> ([^<]*)</a>`).FindAllStringSubmatch(rows, -1) {
+			names = append(names, m[1])
+		}
+		links = map[string]string{}
+		for _, m := range regexp.MustCompile(`<th scope="col" id="by-\w+"( aria-sort="\w+")?><a href="([^"#]*)#by-\w+">([^<]*)<`).FindAllStringSubmatch(head, -1) {
+			links[m[3]] = html.UnescapeString(m[2])
+			if m[1] != "" {
+				links["sorted"] += m[3] + m[1]
+			}
+		}
+		return names, links
+	}
+	start3 := "/stats/all?also=" + added.ChannelID
+	order, links := table(start3)
+	check(t, slices.Equal(order, []string{one, two, three}) && len(links) == 9 && links["sorted"] == `推し aria-sort="ascending"`, fmt.Sprint(order, links))
+	for label, want := range map[string][2][]string{
+		"推し":     {{one, two, three}, {three, two, one}},
+		"配信":     {{two, one, three}, {one, three, two}},
+		"配信した時間": {{two, one, three}, {one, two, three}},
+		"登録者数":   {{one, two, three}, {two, one, three}},
+	} {
+		_, links := table(start3 + "&by=guest")
+		for i, sorted := range []string{"descending", "ascending"} {
+			if label == "推し" {
+				sorted = []string{"ascending", "descending"}[i]
+			}
+			order, links = table(links[label])
+			check(t, slices.Equal(order, want[i]) && links["sorted"] == label+` aria-sort="`+sorted+`"`, fmt.Sprint(label, i, order, links["sorted"]))
+		}
+	}
+
+	// 人数が多い時は、残りを畳んでおく
+	for _, m := range a.server.members[2 : shownRows+2] {
+		a.store.db.Exec("INSERT INTO favorites VALUES (1, ?)", m.ChannelID)
+	}
+	_, body = b.do("GET", "/stats/all", nil)
+	check(t, strings.Count(body, "ほかの2人を見る") == 7, "the rest should be folded on every card")
 }
 
 // ホロジュールでの名前が違うメンバーも、同じ人として数える
