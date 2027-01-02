@@ -205,6 +205,8 @@ def test_matches_the_lambda_version(world, config):
         [video(vid(1), OKAYU, now.shift(hours=6)), video(vid(2), SUBARU, title=OKAYU),
          video(vid(4), OKAYU, now.shift(minutes=10))],
         [video(vid(1), OKAYU, now.shift(hours=6), actualStartTime=now.isoformat())],
+        [video(vid(1), OKAYU, now.shift(hours=6), actualStartTime=now.isoformat(),
+               actualEndTime=now.shift(hours=3).isoformat()), video(vid(5), OKAYU)],
     ]
     config.holodule.holomenbers = ['猫又おかゆ']
     config.youtube = YoutubeConfiguration(api_key='k')
@@ -378,6 +380,29 @@ def test_changes_before_the_start_are_remembered(world):
     world.videos = []
     world.run(1, fresh=False)
     assert world.db.execute('SELECT count(*) FROM streams WHERE canceled').fetchone() == (0,)
+
+
+def test_end_time_is_corrected_after_the_stream(world):
+    now = arrow.utcnow().floor('second')
+    start, end = now.shift(hours=-4), now.shift(minutes=-5)
+    calendar = world.add_user(1, OKAYU)
+    began = video(vid(1), OKAYU, start, actualStartTime=start.isoformat())
+    finished = video(vid(1), OKAYU, start, actualStartTime=start.isoformat(), actualEndTime=end.isoformat())
+
+    def period():
+        event, = calendar.items.values()
+        return tuple(arrow.get(event[key]['dateTime']) for key in ('start', 'end'))
+    world.videos = [began, video(vid(2), SUBARU)]
+    world.run(1)
+    assert period() == (start, start.shift(hours=1))
+
+    world.videos[0] = finished
+    assert world.run(1) == [] and period() == (start, end)
+    log = list(calendar.log)
+    world.holodule = [vid(2)]  # 一覧から消えても、書き換えず、ホームにも残す
+    world.run(1)
+    assert calendar.log == log and period() == (start, end)
+    assert world.db.execute('SELECT video_id, ended FROM streams').fetchall() == [(vid(1), 1)]
 
 
 def test_past_streams_outlive_the_holodule(world):

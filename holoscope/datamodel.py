@@ -172,7 +172,7 @@ class GeneralConfiguration:
 @dataclass
 class GoogleCalendarConfiguration:
     calendar_id: str
-    enable_actual_end_time: Optional[bool] = False
+    enable_actual_end_time: Optional[bool] = True
 
 
 @dataclass

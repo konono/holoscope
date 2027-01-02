@@ -7,7 +7,8 @@ exporter_plugin = "google_calendar"
 
 [google_calendar]
 calendar_id = "YOUR GOOGLE CALENDAR ID"
-enable_actual_end_time = false
+# 配信が終わったら、予定の終わりを実際の時刻に直す。false なら開始から1時間のまま
+enable_actual_end_time = true
 
 [holodule]
 holomenbers = ['猫又おかゆ','大空スバル']

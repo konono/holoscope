@@ -57,6 +57,18 @@ def test_finished_event_is_not_updated_every_time(config):
     assert not api.update.called and sent == []
 
 
+def test_end_time_is_corrected_once_without_a_notification(config):
+    now = arrow.utcnow().floor('second')
+    start, end = now.shift(hours=-5), now.shift(hours=-1)
+    begun, finished = live(start=start, actual=start), live(start=start, actual=start, end=end)
+    api, sent = run(config, [finished], registered=[begun])
+    assert api.update.call_count == 1 and sent == []
+    assert arrow.get(api.update.call_args.kwargs['body']['end']['dateTime']) == end
+
+    config.google_calendar.enable_actual_end_time = False
+    assert not run(config, [finished], registered=[begun])[0].update.called
+
+
 def test_start_time_change_and_start_are_notified(config):
     start = arrow.utcnow().floor('second').shift(hours=5)
     api, sent = run(config, [live(start=start.shift(hours=1))], registered=[live(start=start)])
