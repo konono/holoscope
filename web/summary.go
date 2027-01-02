@@ -283,6 +283,7 @@ func (s *Server) summary(c *echo.Context) error {
 type breakdownPage struct {
 	summaryPage
 	Heading string
+	FromAll bool // 推し全体の画面から来た
 	Entries [][]broadcast
 	person  func(name string) Member
 }
@@ -299,7 +300,7 @@ func (s *Server) breakdown(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	p := breakdownPage{summaryPage: loaded, person: s.person}
+	p := breakdownPage{summaryPage: loaded, FromAll: c.QueryParam("from") == "all", person: s.person}
 	p.Title = "推しの統計の内訳"
 	id, with := p.Member.ChannelID, s.memberName(c.QueryParam("with"))
 	pick := func(keep func(b broadcast, own bool) bool) {

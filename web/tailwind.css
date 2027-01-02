@@ -250,7 +250,9 @@
   .boards > section { @apply min-w-0 self-stretch max-lg:sm:first:col-span-2 lg:col-span-3 lg:nth-[-n+3]:col-span-2; }
   .board { @apply grid grid-cols-[auto_1fr_auto] gap-x-3 text-sm; }
   .board li { @apply col-span-3 grid grid-cols-subgrid items-center; }
-  .board a { @apply max-w-36 py-1.5 leading-5 wrap-anywhere underline-offset-4 hover:underline sm:py-1; }
+  .board > li > a { @apply max-w-36 py-1.5 leading-5 wrap-anywhere underline-offset-4 hover:underline sm:py-1; }
+  .board b a { @apply inline-block py-1.5 text-primary underline underline-offset-4 sm:py-1; }
+  .compare td a { @apply gap-0 text-primary underline; }
   .board b { @apply text-right font-semibold whitespace-nowrap tabular-nums; }
   .board small { @apply ml-0.5 text-xs font-normal text-muted-foreground; }
   .board .bar { @apply block h-2 w-full rounded-full bg-muted; }

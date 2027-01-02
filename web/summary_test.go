@@ -212,6 +212,22 @@ func TestCompareFavorites(t *testing.T) {
 		}
 	}
 
+	// 数を押すと、数えた配信の一覧が開く。0と、YouTube が公開している数は押せない
+	_, body = b.do("GET", start3, nil)
+	for label, want := range map[string]struct {
+		id, show, heading, count string
+	}{
+		"配信":      {second.ChannelID, "own", two + "の配信", "2回"},
+		"ほかの人の出演": {first.ChannelID, "guest", one + "が出演した、ほかの人の配信", "1回"},
+		"公式の出演":   {first.ChannelID, "official", one + "が出演した、公式チャンネルの配信", "1回"},
+	} {
+		found := regexp.MustCompile(`/stats/details\?[^"]*member=`+want.id+`[^"]*show=`+want.show+`[^"]*`).FindAllString(body, -1)
+		check(t, len(found) >= 2, label+": the table and the chart should both link")
+		_, page := b.do("GET", html.UnescapeString(found[0]), nil)
+		check(t, strings.Contains(page, want.heading+"</h1>") && strings.Contains(page, want.count+"ありました") && strings.Contains(page, "推し全体の"+strconv.Itoa(now.Year())+"年に戻る") && strings.Contains(page, "also="+added.ChannelID), label+page)
+	}
+	check(t, !regexp.MustCompile(`member=`+second.ChannelID+`[^"]*show=(guest|official)`).MatchString(body), "zero should not link")
+
 	// 人数が多い時は、残りを畳んでおく
 	for _, m := range a.server.members[2 : shownRows+2] {
 		a.store.db.Exec("INSERT INTO favorites VALUES (1, ?)", m.ChannelID)

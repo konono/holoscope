@@ -38,7 +38,7 @@ type board struct {
 
 type boardRow struct {
 	compareRow
-	value
+	Value value
 	Width int // いちばん多い人に対する割合 (%)
 }
 
@@ -46,6 +46,7 @@ type boardRow struct {
 type value struct {
 	Count int
 	Unit  string
+	Link  string // 数えた配信の一覧。なければ空
 }
 
 func (v value) Known() bool { return v.Count != unknown }
@@ -53,6 +54,7 @@ func (v value) Known() bool { return v.Count != unknown }
 // measure は、比べる項目。counts は、メンバーの順
 type measure struct {
 	key, label, unit, note string
+	show                   string // 数えた配信の一覧の種類。一覧がなければ空
 	counts                 []int
 }
 
@@ -89,7 +91,11 @@ func (s *Server) compare(c *echo.Context) error {
 	for i, m := range shown {
 		row := compareRow{Member: m, Link: link("/stats", "member", m.ChannelID)}
 		for _, v := range measures {
-			row.Values = append(row.Values, value{v.counts[i], v.unit})
+			cell := value{Count: v.counts[i], Unit: v.unit}
+			if v.show != "" && cell.Count > 0 {
+				cell.Link = link("/stats/details", "member", m.ChannelID, "show", v.show, "from", "all")
+			}
+			row.Values = append(row.Values, cell)
 		}
 		p.Rows = append(p.Rows, row)
 	}
@@ -156,8 +162,8 @@ func (s *Server) measures(ctx context.Context, year int, members []Member) ([]me
 		return nil, err
 	}
 	var found []measure
-	add := func(key, label, unit string, count func(id string) int) {
-		m := measure{key: key, label: label, unit: unit}
+	add := func(key, label, unit, show string, count func(id string) int) {
+		m := measure{key: key, label: label, unit: unit, show: show}
 		for _, member := range members {
 			m.counts = append(m.counts, count(member.ChannelID))
 		}
@@ -167,9 +173,9 @@ func (s *Server) measures(ctx context.Context, year int, members []Member) ([]me
 	tallied := func(count func(t *tally) int) func(id string) int {
 		return func(id string) int { return count(cmp.Or(tallies[id], &tally{})) }
 	}
-	add("streams", "配信", "回", tallied(func(t *tally) int { return t.Streams }))
-	add("days", "配信した日", "日", tallied(func(t *tally) int { return t.Days() }))
-	add("hours", "配信した時間", "時間", tallied(func(t *tally) int {
+	add("streams", "配信", "回", "own", tallied(func(t *tally) int { return t.Streams }))
+	add("days", "配信した日", "日", "", tallied(func(t *tally) int { return t.Days() }))
+	add("hours", "配信した時間", "時間", "", tallied(func(t *tally) int {
 		untimed = untimed || t.Streams > t.Timed
 		if t.Streams > 0 && t.Timed == 0 {
 			return unknown
@@ -179,8 +185,8 @@ func (s *Server) measures(ctx context.Context, year int, members []Member) ([]me
 	if untimed {
 		found[len(found)-1].note = "終わった時刻が分かる配信だけの合計です。"
 	}
-	add("guest", "ほかの人の配信に出演", "回", tallied(func(t *tally) int { return t.Guest }))
-	add("official", "公式チャンネルに出演", "回", tallied(func(t *tally) int { return t.Official }))
+	add("guest", "ほかの人の配信に出演", "回", "guest", tallied(func(t *tally) int { return t.Guest }))
+	add("official", "公式チャンネルに出演", "回", "official", tallied(func(t *tally) int { return t.Official }))
 
 	// YouTube が公開している数は今の値なので、今年だけに出す
 	if year != time.Now().In(jst).Year() {
@@ -198,8 +204,8 @@ func (s *Server) measures(ctx context.Context, year int, members []Member) ([]me
 			return unknown
 		}
 	}
-	add("subscribers", "登録者数", "人", known(subscribers))
-	add("viewers", "最多の視聴人数", "人", known(viewers))
+	add("subscribers", "登録者数", "人", "", known(subscribers))
+	add("viewers", "最多の視聴人数", "人", "", known(viewers))
 	found[len(found)-1].note = "最近の配信でいちばん多かった時の数です。"
 	return found, nil
 }
