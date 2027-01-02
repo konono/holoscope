@@ -20,9 +20,9 @@ const (
 
 	// 手動の同期は、この間隔を空けないと受け付けない
 	manualSyncInterval = 30 * time.Second
-	shownStreams       = 10
-	// スマホではこの件数だけを出し、残りは折りたたむ
+	// ホームではこの件数だけを出し、残りは折りたたむ。unfoldedStreams はスマホ、unfoldedWide は PC の件数
 	unfoldedStreams = 3
+	unfoldedWide    = 10
 	// 開始予定からこの時間がたっても始まっていなければ、遅れていると表示する。
 	// 手動の同期では最大5分前に取得した結果を使うので、それより長くする
 	delayedAfter = 10 * time.Minute
@@ -49,7 +49,7 @@ type Stream struct {
 	// Viewers は視聴中の人数で、分からなければ0。Note は、おすすめする理由
 	Viewers int
 	Note    string
-	Folded  bool // スマホでは折りたたむ
+	Fold    string // 折りたたむ画面を表すクラス
 }
 
 // Own は、推しが自分のチャンネルで配信するなら true
@@ -137,7 +137,7 @@ type streamDay struct {
 	Label   string
 	Live    bool
 	Streams []Stream
-	Folded  bool
+	Fold    string
 }
 
 var weekdays = [...]string{"日", "月", "火", "水", "木", "金", "土"}
@@ -156,34 +156,35 @@ func dayLabel(at, now time.Time) string {
 	return label
 }
 
-// streamList は、ホームに出す配信。More は、出しきれなかった件数
-type streamList struct {
-	Streams []Stream
-	More    int
-}
+// streamList は、ホームに出す配信。多い時は折りたたみ、押すとすべて出す
+type streamList []Stream
 
-func (l *streamList) add(stream Stream) {
-	if len(l.Streams) < shownStreams {
-		l.Streams = append(l.Streams, stream)
-	} else {
-		l.More++
+// Folded と FoldedWide は、スマホと PC で折りたたむ件数
+func (l streamList) Folded() int     { return max(0, len(l)-unfoldedStreams) }
+func (l streamList) FoldedWide() int { return max(0, len(l)-unfoldedWide) }
+
+// foldClass は、i 番目の配信を折りたたむ画面を表すクラスを返す
+func foldClass(i int) string {
+	switch {
+	case i >= unfoldedWide:
+		return "folded folded-wide"
+	case i >= unfoldedStreams:
+		return "folded"
 	}
+	return ""
 }
-
-// Folded は、スマホで折りたたむ件数
-func (l streamList) Folded() int { return max(0, len(l.Streams)-unfoldedStreams) }
 
 // Days は、配信中と日付ごとにまとめる。Streams は表示する順に並んでいる
 func (l streamList) Days() []streamDay {
 	var days []streamDay
-	for i, stream := range l.Streams {
-		stream.Folded = i >= unfoldedStreams
+	for i, stream := range l {
+		stream.Fold = foldClass(i)
 		label := "配信中"
 		if !stream.Live {
 			label = dayLabel(stream.StartAt, time.Now())
 		}
 		if len(days) == 0 || days[len(days)-1].Label != label {
-			days = append(days, streamDay{Label: label, Live: stream.Live, Folded: stream.Folded})
+			days = append(days, streamDay{Label: label, Live: stream.Live, Fold: stream.Fold})
 		}
 		last := &days[len(days)-1]
 		last.Streams = append(last.Streams, stream)
@@ -244,9 +245,9 @@ func (s *Store) SyncState(ctx context.Context, userID int64) (*SyncState, error)
 		}
 		stream.CheckedAt = time.Unix(checked, 0)
 		if past {
-			v.Past.add(stream)
+			v.Past = append(v.Past, stream)
 		} else {
-			v.Coming.add(stream)
+			v.Coming = append(v.Coming, stream)
 		}
 	}
 	return v, rows.Err()

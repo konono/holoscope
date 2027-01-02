@@ -387,8 +387,8 @@ func TestResendCommand(t *testing.T) {
 
 func TestStreamsAreGroupedByDay(t *testing.T) {
 	now := time.Now()
-	s := streamList{Streams: []Stream{{Title: "A", StartAt: now, Live: true}, {Title: "x", StartAt: now},
-		{Title: "y", StartAt: now}, {Title: "z", StartAt: now.AddDate(0, 0, 1)}}}
+	s := streamList{{Title: "A", StartAt: now, Live: true}, {Title: "x", StartAt: now},
+		{Title: "y", StartAt: now}, {Title: "z", StartAt: now.AddDate(0, 0, 1)}}
 	days := s.Days()
 	check(t, len(days) == 3 && days[0].Label == "配信中" && days[0].Live && len(days[1].Streams) == 2, "live, today, tomorrow")
 	at := time.Date(2027, 1, 1, 15, 30, 0, 0, time.UTC) // 日本時間では翌日の0時30分
@@ -397,7 +397,7 @@ func TestStreamsAreGroupedByDay(t *testing.T) {
 }
 
 // 推しや配信が増えても、スマホで下のボタンが遠くならない
-func TestHomeFoldsLongListsOnPhones(t *testing.T) {
+func TestHomeFoldsLongLists(t *testing.T) {
 	a, b, _ := memberApp(t)
 	var ids []string
 	for _, g := range a.server.groups[:3] {
@@ -416,8 +416,10 @@ func TestHomeFoldsLongListsOnPhones(t *testing.T) {
 	}
 	body := add(0, 3)
 	check(t, !strings.Contains(body, "件を見る") && !strings.Contains(body, `class="stream folded"`), body)
-	body = add(3, 12)
-	check(t, strings.Contains(body, "ほか7件を見る") && strings.Count(body, `class="stream folded"`) == 7 && strings.Contains(body, "ほか2件は"), body)
+	body = add(3, 10)
+	check(t, strings.Contains(body, `class="fold"`) && !strings.Contains(body, "folded-wide"), "ten streams fit on a wide screen")
+	body = add(10, 12)
+	check(t, strings.Contains(body, `さらに<b class="lg:hidden">9</b><b class="max-lg:hidden">2</b>件を見る`) && strings.Count(body, `class="stream folded"`) == 7 && strings.Count(body, `class="stream folded folded-wide"`) == 2, body)
 	shown := oshi(a.server.groups, map[string]bool{ids[0]: true})
 	check(t, shown.Folded() == 0, "folded a single member")
 	shown = oshi(a.server.groups, func() map[string]bool {
