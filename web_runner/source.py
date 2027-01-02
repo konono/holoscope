@@ -7,7 +7,13 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from holoscope.datamodel import LiveEvent
+from holoscope.datamodel import (
+    Configuration,
+    GoogleCalendarConfiguration,
+    HoloduleConfiguration,
+    LiveEvent,
+    YoutubeConfiguration,
+)
 from holoscope.importer_plugin.holodule import Importer
 from holoscope.members import FavoriteMembers, load_members
 from holoscope.utils import YoutubeUtils
@@ -224,6 +230,14 @@ class Source:
             importer = SharedImporter(config, self, known_ids)
             self._results[key] = importer.live_events, importer.problem
         return self._results[key]
+
+    def collect(self, api_key):
+        """利用者の同期で取得していなければ、全員を推しに選んだ時と同じものを取得する"""
+        if 'holodule' not in self.lists:
+            self.events(Configuration(
+                holodule=HoloduleConfiguration(holomenbers=sorted(self.available_names(load_members()))),
+                google_calendar=GoogleCalendarConfiguration(calendar_id=''),
+                youtube=YoutubeConfiguration(api_key=api_key)), ())
 
     def dropped(self, video_ids):
         """ホロジュールの一覧から消えたが、動画は今もあるものを返す"""

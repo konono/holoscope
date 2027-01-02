@@ -61,6 +61,7 @@ class Runner:
         with self.locks_kept(), ThreadPoolExecutor(self.threads) as self.notifications, \
                 ThreadPoolExecutor(self.threads) as users:
             counts = Counter(users.map(self.sync, self.store.oldest_first(user_ids)))
+        collected = not self.fresh or self.collect()
         stats_days = int(self.env.get('YOUTUBE_STATS_DAYS') or 29)
         self.store.clean(stats_days)
         self.source.save()
@@ -71,6 +72,18 @@ class Runner:
         self.report_health()
         if self.fresh:
             self.record_history()
+        if not collected and not counts['error']:
+            # 同期に失敗した人がいなければ、Web のプロセスは気づけない
+            raise SystemExit(1)
+
+    def collect(self):
+        """推しを選んだ利用者がいなくても、統計と「配信中」に使う全員分の情報を取得する"""
+        try:
+            self.source.collect(self.env['YOUTUBE_API_KEY'])
+            return True
+        except Exception as e:
+            log.error(f'could not collect the broadcasts: {describe(e)}')
+            return False
 
     def refresh_times(self, stats_days):
         try:
