@@ -10,9 +10,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 )
 
 // setup は、今ある設定を変えない
@@ -22,7 +25,7 @@ func (c *ctl) setup(ctx context.Context) error {
 	}
 	path := c.setting(appEnv)
 	if exists(path) {
-		c.say("設定ファイルはすでにあります: %s", path)
+		c.say("The settings file already exists: %s", path)
 		return nil
 	}
 	example, err := os.ReadFile(filepath.Join(c.repo, "deploy_scripts", "web", "holoscope.env.example"))
@@ -33,12 +36,12 @@ func (c *ctl) setup(ctx context.Context) error {
 	rand.Read(key)
 	body := bytes.Replace(example, []byte("\nENCRYPTION_KEY=\n"), []byte("\nENCRYPTION_KEY="+base64.StdEncoding.EncodeToString(key)+"\n"), 1)
 	if bytes.Equal(body, example) {
-		return errors.New("holoscope.env.example に ENCRYPTION_KEY= の行がありません。")
+		return errors.New("holoscope.env.example has no ENCRYPTION_KEY= line")
 	}
 	if err := writeFile(path, body); err != nil {
 		return err
 	}
-	c.say("設定ファイルを作りました: %s\n値を書いてから、deploy を実行してください。", path)
+	c.say("Created the settings file: %s\nFill in the values, then run \"holoscopectl deploy\".", path)
 	return nil
 }
 
@@ -47,9 +50,9 @@ func (c *ctl) deploy(ctx context.Context) error {
 		return err
 	}
 	if !exists(c.setting(appEnv)) {
-		return errors.New("設定ファイルがありません。先に setup を実行してください。")
+		return errors.New("no settings file; run \"holoscopectl setup\" first")
 	}
-	if err := c.confirm(ctx, "再起動します。動いていれば、数十秒ほど停止します。続けますか?"); err != nil {
+	if err := c.confirm(ctx, "This restarts holoscope. If it is running, it will be down for less than a minute. Continue?"); err != nil {
 		return err
 	}
 	if err := c.closeTunnel(ctx); err != nil {
@@ -65,31 +68,52 @@ func (c *ctl) deploy(ctx context.Context) error {
 	if err := c.replace(ctx, commit, nil); err != nil {
 		return err
 	}
-	return c.sayVersion(ctx, "起動しました")
+	return c.sayVersion(ctx, "Started")
 }
 
+var digest = regexp.MustCompile(`(@sha256:[0-9a-f]{12})[0-9a-f]+`)
+
 func (s *server) status(ctx context.Context, out io.Writer) error {
-	version := "未インストール"
+	version := "not installed"
 	if exists(s.repo) {
 		var err error
 		if version, err = s.git(ctx, "log", "-1", "--format=%h %s"); err != nil {
 			return err
 		}
 	}
-	state, err := s.output(ctx, "podman", "ps", "--filter", "name=holoscope", "--format", "{{.Names}} ({{.Status}})")
+	list, err := s.output(ctx, "podman", "ps", "--filter", "name=^holoscope", "--format", "{{.Names}}|{{.Status}}|{{.Image}}")
 	if err != nil {
 		return err
 	}
-	state = strings.ReplaceAll(state, "\n", "、")
+	containers := strings.Split(list, "\n")
+	runs := func(name string) bool {
+		return slices.ContainsFunc(containers, func(line string) bool { return strings.HasPrefix(line, name+"|") })
+	}
+	state := "running"
 	switch {
 	case exists(s.setting(stoppedFile)):
-		state = "停止中 (再開するには start)"
+		state = `stopped (run "holoscopectl start" to resume)`
 	case s.masked(ctx):
-		state = "前の操作に失敗したため、停止中"
-	case state == "":
-		state = "動いていません"
+		state = "stopped (the last operation failed)"
+	case !runs("holoscope"):
+		state = "not running"
+	case exists(s.setting(tunnelEnv)) && !runs("holoscope-tunnel"):
+		state = "running, but the tunnel is down"
 	}
-	fmt.Fprintf(out, "バージョン: %s\n動作状況:   %s\n", version, state)
+	fmt.Fprintf(out, "Version:    %s\nState:      %s\n", version, state)
+	if list != "" {
+		fmt.Fprintln(out, "Containers:")
+		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(table, "  NAME\tSTATUS\tIMAGE")
+		for _, line := range containers {
+			// sha256 は、見分けられる長さにする
+			line = digest.ReplaceAllString(line, "$1")
+			fmt.Fprintln(table, "  "+strings.ReplaceAll(line, "|", "\t"))
+		}
+		if err := table.Flush(); err != nil {
+			return err
+		}
+	}
 	db, err := s.findDatabase(ctx)
 	if err != nil {
 		return err
@@ -99,13 +123,13 @@ func (s *server) status(ctx context.Context, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "データ:     "+info)
+		fmt.Fprintln(out, "Data:       "+info)
 	}
 	var disk syscall.Statfs_t
 	if err := syscall.Statfs(s.home, &disk); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "空き容量:   %d GB\n", uint64(disk.Bavail)*uint64(disk.Bsize)/1e9)
+	fmt.Fprintf(out, "Free disk:  %d GB\n", uint64(disk.Bavail)*uint64(disk.Bsize)/1e9)
 	return nil
 }
 
@@ -115,7 +139,7 @@ func (c *ctl) backup(ctx context.Context, stream bool) error {
 		return err
 	}
 	if db == "" {
-		return errors.New("バックアップするデータがありません。")
+		return errors.New("there is no data to back up")
 	}
 	saved, err := c.saveBackup(ctx, db, c.statsDays())
 	if err != nil || !stream {
@@ -133,9 +157,9 @@ func (c *ctl) send(path string) error {
 	defer file.Close()
 	size, err := io.Copy(c.out, file)
 	if err != nil {
-		return fmt.Errorf("バックアップを転送できませんでした。サーバーの中には保存しています: %w", err)
+		return fmt.Errorf("could not send the backup, but it is saved on this server: %w", err)
 	}
-	c.say("同じバックアップを標準出力にも書き出しました (%d バイト)。「> ファイル名」を付けて実行した場合は、そのファイルに保存されています。", size)
+	c.say("Also wrote the same backup to standard output (%d bytes). If you ran this with \"> file\", it is in that file.", size)
 	return nil
 }
 
@@ -176,18 +200,18 @@ func (c *ctl) upgrade(ctx context.Context) error {
 		return err
 	}
 	if old == target {
-		c.say("最新バージョンです。")
+		c.say("Already up to date.")
 		return nil
 	}
 	if !c.isAncestor(ctx, old, target) {
-		return errors.New("サーバーの main に、GitHub に push していない commit があります。")
+		return errors.New("main on this server has commits that are not on GitHub")
 	}
 	changes, err := c.git(ctx, "log", "--format=%h %s", "--first-parent", old+".."+target)
 	if err != nil {
 		return err
 	}
-	c.say("適用する変更:\n%s", changes)
-	if err := c.confirm(ctx, "更新します。切り替え中に数十秒ほど停止します。続けますか?"); err != nil {
+	c.say("Changes to apply:\n%s", changes)
+	if err := c.confirm(ctx, "This upgrades holoscope. It will be down for less than a minute. Continue?"); err != nil {
 		return err
 	}
 	saved, err := c.backupFirst(ctx)
@@ -200,24 +224,24 @@ func (c *ctl) upgrade(ctx context.Context) error {
 	if err := c.replace(ctx, old, nil); err != nil {
 		return err
 	}
-	err = c.sayVersion(ctx, "更新しました")
+	err = c.sayVersion(ctx, "Upgraded")
 	if saved != "" {
-		c.say("あとで問題が見つかったら、次のコマンドで更新前のバージョンとデータに戻せます。更新した後に増えたデータは失われます。\n  holoscopectl rollback %s", saved)
+		c.say("If you find a problem later, this goes back to the previous version and data. Data added after the upgrade will be lost.\n  holoscopectl rollback %s", saved)
 	}
 	if selfErr := c.replaceSelf(); selfErr != nil {
-		return errors.Join(err, fmt.Errorf("アプリは更新しましたが、holoscopectl を新しくできませんでした: %w", selfErr))
+		return errors.Join(err, fmt.Errorf("upgraded the app, but could not replace holoscopectl: %w", selfErr))
 	}
 	return err
 }
 
 func (c *ctl) restore(ctx context.Context, path string, withSettings bool) error {
-	return c.goBack(ctx, path, "データ", func(in contents, old string) error {
+	return c.goBack(ctx, path, "the data", func(in contents, old string) error {
 		if !withSettings {
 			if !exists(c.setting(appEnv)) {
-				return errors.New("サーバーに設定がありません。--settings を付けてください。")
+				return errors.New("this server has no settings; add --settings")
 			}
 			if readSetting(c.setting(appEnv), "ENCRYPTION_KEY") != readSetting(in.path(appEnv), "ENCRYPTION_KEY") {
-				return errors.New("ENCRYPTION_KEY がバックアップと違うため、戻しても Google との連携が切れます。--settings を付けてください。")
+				return errors.New("ENCRYPTION_KEY differs from the backup, so the Google connections would stop working; add --settings")
 			}
 		}
 		return nil
@@ -230,9 +254,9 @@ func (c *ctl) restore(ctx context.Context, path string, withSettings bool) error
 }
 
 func (c *ctl) rollback(ctx context.Context, path string) error {
-	return c.goBack(ctx, path, "バージョンとデータ", func(in contents, old string) error {
+	return c.goBack(ctx, path, "the version and the data", func(in contents, old string) error {
 		if !exists(c.setting(appEnv)) || readSetting(c.setting(appEnv), "ENCRYPTION_KEY") != readSetting(in.path(appEnv), "ENCRYPTION_KEY") {
-			return errors.New("ENCRYPTION_KEY がバックアップと違うため、戻せません。")
+			return errors.New("cannot roll back: ENCRYPTION_KEY differs from the backup")
 		}
 		return nil
 	}, func(in contents, old string) error { return c.checkoutAndBuild(ctx, old, in.commit, nil) }, nil)
@@ -253,7 +277,7 @@ func (c *ctl) goBack(ctx context.Context, path, what string, check func(contents
 		return err
 	}
 	if !c.isAncestor(ctx, in.commit, old) {
-		return errors.New("バックアップを作ったバージョンのほうが新しいので、先に upgrade を実行してください。")
+		return errors.New("the backup was made by a newer version; run \"holoscopectl upgrade\" first")
 	}
 	if err := check(in, old); err != nil {
 		return err
@@ -261,7 +285,7 @@ func (c *ctl) goBack(ctx context.Context, path, what string, check func(contents
 	if err := c.status(ctx, c.log); err != nil {
 		return err
 	}
-	if err := c.confirm(ctx, what+"を、バックアップ "+filepath.Base(path)+" の時点に戻します。その後に増えたデータは失われ、切り替え中に数十秒ほど停止します。続けますか?"); err != nil {
+	if err := c.confirm(ctx, "This puts "+what+" back to the backup "+filepath.Base(path)+". Data added since then will be lost, and holoscope will be down for less than a minute. Continue?"); err != nil {
 		return err
 	}
 	if _, err := c.backupFirst(ctx); err != nil {
@@ -283,7 +307,7 @@ func (c *ctl) goBack(ctx context.Context, path, what string, check func(contents
 	if err := os.Remove(c.setting(stoppedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return c.sayVersion(ctx, "データを戻して起動しました")
+	return c.sayVersion(ctx, "Restored the data and started")
 }
 
 // stop は、移行のために止める。バックアップには、期限が近い数値も含めてすべてを入れる
@@ -297,16 +321,16 @@ func (c *ctl) stop(ctx context.Context, stream bool) (err error) {
 		return err
 	}
 	if db == "" || len(services) == 0 {
-		return errors.New("holoscope が動いていません。")
+		return errors.New("holoscope is not running")
 	}
-	if err := c.confirm(ctx, "holoscope を停止します。サーバーを再起動しても、start を実行するまで起動しません。続けますか?"); err != nil {
+	if err := c.confirm(ctx, "This stops holoscope. It stays stopped, even after a reboot, until you run \"holoscopectl start\". Continue?"); err != nil {
 		return err
 	}
 	// 再開する時に使う
 	if err := writeFile(c.setting(stoppedFile), []byte(strings.Join(services, "\n")+"\n")); err != nil {
 		return err
 	}
-	c.say("停止しています")
+	c.say("Stopping...")
 	saved, err := func() (string, error) {
 		if err := c.systemctl(ctx, "stop", services...); err != nil {
 			return "", err
@@ -318,11 +342,11 @@ func (c *ctl) stop(ctx context.Context, stream bool) (err error) {
 	}()
 	if err != nil {
 		if again := c.revive(context.WithoutCancel(ctx)); again != nil {
-			return errors.Join(err, fmt.Errorf("再起動できませんでした。status で確かめてください: %w", again))
+			return errors.Join(err, fmt.Errorf("could not start holoscope again; check \"holoscopectl status\": %w", again))
 		}
-		return fmt.Errorf("%w\n失敗したため、再起動しました。", err)
+		return fmt.Errorf("%w\nThe stop failed, so holoscope was started again.", err)
 	}
-	c.say("停止しました。このバックアップを移行先に置き、移行先で次を実行してください。\n  holoscopectl restore --settings <file>")
+	c.say("Stopped. To move to another server, copy this backup there and run:\n  holoscopectl restore --settings <file>")
 	if !stream {
 		return nil
 	}
@@ -331,15 +355,15 @@ func (c *ctl) stop(ctx context.Context, stream bool) (err error) {
 
 func (c *ctl) start(ctx context.Context) error {
 	if !exists(c.setting(stoppedFile)) {
-		return errors.New("stop で止めたサーバーではありません。")
+		return errors.New("this server was not stopped with \"holoscopectl stop\"")
 	}
-	if err := c.confirm(ctx, "再開します。移行先でも動いていると、通知が二重に届きます。続けますか?"); err != nil {
+	if err := c.confirm(ctx, "This starts holoscope again. If it also runs on another server, notifications will be sent twice. Continue?"); err != nil {
 		return err
 	}
 	if err := c.revive(ctx); err != nil {
 		return err
 	}
-	c.say("再開しました")
+	c.say("Started again.")
 	return nil
 }
 

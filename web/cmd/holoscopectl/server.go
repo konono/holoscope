@@ -103,7 +103,7 @@ func (s *server) lock() (func(), error) {
 	}
 	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		dir.Close()
-		return nil, errors.New("ほかの holoscopectl が動いています。終わるまで待ってください。")
+		return nil, errors.New("another holoscopectl is running; wait until it finishes")
 	}
 	return func() {
 		_ = syscall.Flock(int(dir.Fd()), syscall.LOCK_UN)
@@ -129,7 +129,7 @@ func (s *server) output(ctx context.Context, name string, args ...string) (strin
 	cmd.Stdout, cmd.Stderr = &out, &problem
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", errors.New("中断しました。")
+			return "", errors.New("interrupted")
 		}
 		return "", fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, lastLines(problem.String(), 20))
 	}
@@ -158,21 +158,21 @@ func (s *server) systemctl(ctx context.Context, verb string, services ...string)
 // checkRepo は、ソースを切り替えてもよい状態かを確かめる
 func (s *server) checkRepo(ctx context.Context) error {
 	if !exists(filepath.Join(s.repo, ".git")) {
-		return fmt.Errorf("%s がありません。先に git clone で取得してください。", s.repo)
+		return fmt.Errorf("%s does not exist; get it with git clone first", s.repo)
 	}
 	branch, err := s.git(ctx, "branch", "--show-current")
 	if err != nil {
 		return err
 	}
 	if branch != "main" {
-		return fmt.Errorf("%s が main ブランチではありません。", s.repo)
+		return fmt.Errorf("%s is not on the main branch", s.repo)
 	}
 	changed, err := s.git(ctx, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return err
 	}
 	if changed != "" {
-		return fmt.Errorf("%s に commit していない変更があります。", s.repo)
+		return fmt.Errorf("%s has uncommitted changes", s.repo)
 	}
 	return nil
 }
@@ -180,7 +180,7 @@ func (s *server) checkRepo(ctx context.Context) error {
 // ready は、動かしてよいサーバーかを確かめる。移行で止めたものを誤って動かすと、通知が二重に届く
 func (s *server) ready(ctx context.Context) error {
 	if exists(s.setting(stoppedFile)) {
-		return errors.New("stop で止めたサーバーです。再開するには start を使ってください。")
+		return errors.New("this server was stopped with \"holoscopectl stop\"; run \"holoscopectl start\" to resume")
 	}
 	return s.checkRepo(ctx)
 }
@@ -219,7 +219,7 @@ func (s *server) imageID(ctx context.Context, tag string) string {
 
 // build は、動いているものには触れずに、今のソースからイメージを作って確かめる
 func (s *server) build(ctx context.Context) error {
-	s.say("ビルドしています")
+	s.say("Building...")
 	version, err := s.git(ctx, "rev-parse", "--short", "HEAD")
 	if err != nil {
 		return err
@@ -281,7 +281,7 @@ func (s *server) closeTunnel(ctx context.Context) error {
 	if err := os.Remove(unit); err != nil {
 		return err
 	}
-	s.say("トンネルを停止しました")
+	s.say("Stopped the tunnel.")
 	return s.systemctl(ctx, "daemon-reload")
 }
 
@@ -348,7 +348,7 @@ func (s *server) replace(ctx context.Context, commit string, change func() error
 	if err := s.copySettings(s.settings, saved); err != nil {
 		return s.undoCheckout(ctx, commit, err)
 	}
-	s.say("停止しています")
+	s.say("Stopping...")
 	// ここから先は、データを確かめるまで、前と同じ状態だと言える
 	hadData := true
 	err = func() error {
@@ -390,7 +390,7 @@ func (s *server) undoCheckout(ctx context.Context, commit string, problem error)
 
 // launch は、build で作ったイメージに切り替えて起動する。others は、止める前に動いていたサービス
 func (s *server) launch(ctx context.Context, others []string) error {
-	s.say("起動しています")
+	s.say("Starting...")
 	if _, err := s.output(ctx, "podman", "tag", image+":new", image+":current"); err != nil {
 		return err
 	}
@@ -412,22 +412,22 @@ func (s *server) launch(ctx context.Context, others []string) error {
 	}
 	if err := s.systemctl(ctx, "start", services...); err != nil {
 		reason, _ := s.output(context.WithoutCancel(ctx), "journalctl", "--user", "-u", appService, "-n", "15", "--no-pager", "-o", "cat")
-		return fmt.Errorf("起動できませんでした: %w\n%s", err, reason)
+		return fmt.Errorf("could not start: %w\n%s", err, reason)
 	}
 	_, _ = s.output(ctx, "podman", "untag", image+":new", image+":new") // 残っていても困らない
 	linger, err := s.output(ctx, "loginctl", "show-user", strconv.Itoa(os.Getuid()), "-p", "Linger", "--value")
 	if err != nil || linger != "yes" {
-		s.say("サーバーからログアウトすると停止します。loginctl enable-linger を実行してください。")
+		s.say("holoscope will stop when you log out of this server. Run \"loginctl enable-linger\" to keep it running.")
 	}
 	return nil
 }
 
 // recover は、失敗した時に元の状態へ戻す。problem は失敗した理由
 func (s *server) recover(ctx context.Context, old before, hadData bool, problem error) error {
-	s.say("失敗したため、元に戻します")
+	s.say("Failed. Going back to the previous state...")
 	lost := func(err error) error {
 		s.keepWork = true
-		return errors.Join(problem, err, fmt.Errorf("元に戻せませんでした。直前のデータと設定は %s に残しています。", s.work))
+		return errors.Join(problem, err, fmt.Errorf("could not go back to the previous state; the last data and settings are kept in %s", s.work))
 	}
 	// トンネルがない時も stop は失敗するので、止まったかどうかは一覧で確かめる
 	_ = s.systemctl(ctx, "stop", appService, tunnelService)
@@ -436,7 +436,7 @@ func (s *server) recover(ctx context.Context, old before, hadData bool, problem 
 		return lost(err)
 	}
 	if slices.Contains(services, appService) || slices.Contains(services, tunnelService) {
-		return lost(errors.New("止められませんでした。"))
+		return lost(errors.New("could not stop holoscope"))
 	}
 	// バージョンかデータがなかったサーバーには、途中まで適用したものが残る。再起動しても起動しないようにする
 	fresh := old.image == "" || !hadData
@@ -462,16 +462,16 @@ func (s *server) recover(ctx context.Context, old before, hadData bool, problem 
 		return lost(err)
 	}
 	if fresh {
-		return fmt.Errorf("%w\n前のバージョンかデータがないサーバーなので、停止したままにしました。", problem)
+		return fmt.Errorf("%w\nThis server had no previous version or data, so holoscope was left stopped.", problem)
 	}
 	if len(old.services) == 0 {
-		return fmt.Errorf("%w\n元と同じく、停止したままにしました。", problem)
+		return fmt.Errorf("%w\nholoscope was already stopped, so it was left stopped.", problem)
 	}
 	_ = s.systemctl(ctx, "reset-failed", old.services...) // 失敗していないものがあると、エラーになる
 	if err := s.systemctl(ctx, "start", old.services...); err != nil {
 		return lost(err)
 	}
-	return fmt.Errorf("%w\n元のバージョンとデータに戻しました。", problem)
+	return fmt.Errorf("%w\nWent back to the previous version and data.", problem)
 }
 
 // findDatabase は、DB の場所を返す。なければ空を返す。確かめられない時は、ないことにせずエラーを返す

@@ -97,7 +97,7 @@ holoscopectl deploy                                             # ビルドし�
 起動した後は次のコマンドを使います。別のマシンからは `ssh <サーバー> holoscopectl status` のように実行できます。
 
 ```
-holoscopectl status            # バージョン、動作状況、利用者の数を表示する
+holoscopectl status            # バージョン、動いているコンテナ、利用者の数を表示する
 holoscopectl deploy            # 設定を変えた後に、再起動する
 holoscopectl backup            # データと設定をバックアップする
 holoscopectl upgrade           # main の最新バージョンに更新する。holoscopectl も更新する
@@ -110,7 +110,7 @@ holoscopectl rollback <file>   # アプリのバージョンとデータを、�
 | 内容 | 場所 | 用意のしかた |
 |---|---|---|
 | アプリの設定 | `~/.config/holoscope/holoscope.env` | `holoscopectl setup` がひな形を作る。値は自分で書く |
-| Cloudflare Tunnel の設定 (使う場合だけ) | `~/.config/holoscope/tunnel.env` | `TUNNEL_TOKEN=...` の1行を自分で書く |
+| Cloudflare Tunnel の設定 (使う場合だけ) | `~/.config/holoscope/tunnel.env` | `TUNNEL_TOKEN=...` の1行を自分で書く。トークンの取得方法は下の「Cloudflare Tunnel」 |
 | データ (DB) | Podman のボリューム `holoscope-data` | アプリが作る |
 | ソースコード | `~/gitrepo/holoscope` | `git clone` で取得し、`upgrade` が更新する |
 | バックアップ (設定、データ、commit の番号) | `~/.local/share/holoscope/backups/` | `holoscopectl` が作る |
@@ -149,15 +149,23 @@ ssh <移行先> holoscopectl restore --settings backup.tar.gz
 
 アプリのバージョンは commit で、DB のスキーマは別のバージョン番号で管理しています。更新後の最初の起動時に、アプリが未適用のマイグレーションを順に実行します。古いバージョンのアプリは新しいスキーマの DB では起動しないので、更新前に戻す時は、`upgrade` が最後に表示する `rollback` のコマンドを使います (更新後に増えたデータは失われます)。
 
-インターネットへの公開には HTTPS が必要です。Cloudflare Tunnel を使う場合は、次のようにします。
+`mise run web-image` で、ローカルでイメージをビルドして動作を確かめられます。
 
-1. Cloudflare の画面でトンネルを作り、転送先を `http://holoscope:8080` にする
-2. トークンを渡す。Podman では `~/.config/holoscope/tunnel.env` に `TUNNEL_TOKEN=...` と書き、サーバーで `holoscopectl deploy` を実行する。Compose では `deploy_scripts/web/.env` に書き、`docker compose --profile tunnel up -d --build` を実行する
-3. Google Cloud の OAuth クライアントに、`<BASE_URL>/auth/callback` を登録する
+#### Cloudflare Tunnel
+
+インターネットへの公開には HTTPS が必要です。Cloudflare Tunnel を使うと、サーバーのポートを開けずに公開できます。使うドメインは、先に Cloudflare に追加しておきます。
+
+1. [Cloudflare の画面](https://dash.cloudflare.com/?to=/:account/tunnels)で Networking > Tunnels を開き、Create a tunnel でトンネルを作る。表示されるインストールコマンドは実行しない (`cloudflared` は holoscope と一緒にコンテナで動く)
+2. `TUNNEL_TOKEN` を取得する。作ったトンネルを開き、Overview タブの Tunnel token からコピーする。`eyJ` で始まる長い文字列で、後から何度でもコピーできる
+3. 同じトンネルの Routes タブで Add route > Published application を選び、公開するドメインと、Service URL に `http://holoscope:8080` を入力する
+4. トークンをサーバーに置いて起動する
+   - Podman: `~/.config/holoscope/tunnel.env` に `TUNNEL_TOKEN=<トークン>` と書き、`chmod 600` で自分だけが読めるようにしてから `holoscopectl deploy` を実行する
+   - Compose: `deploy_scripts/web/.env` に書き、`docker compose --profile tunnel up -d --build` を実行する
+5. Google Cloud の OAuth クライアントに、`<BASE_URL>/auth/callback` を登録する
+
+`TUNNEL_TOKEN` を知っている人は、このトンネルを動かせます。リポジトリに入れたり、他人に渡したりしないでください。
 
 公開をやめる時は、Podman では `tunnel.env` を削除し、サーバーで `holoscopectl deploy` を実行します。Compose では `docker compose --profile tunnel stop tunnel` を実行します。
-
-`mise run web-image` で、ローカルでイメージをビルドして動作を確かめられます。
 
 #### 管理画面
 
