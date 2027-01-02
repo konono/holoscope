@@ -62,7 +62,7 @@ func TestSummaryOfOneYear(t *testing.T) {
 	check(t, found && strings.Contains(official, "公式の人 1回の内訳") && !strings.Contains(official, other.Name), "official broadcasts should be counted apart")
 	check(t, strings.Contains(close, "公式の人 1回の内訳") && !strings.Contains(text, "ホロライブ</span>"), "large events are collabs, and the official channel is nobody's partner")
 
-	// 内訳の件数は、まとめの数と同じになる
+	// 内訳の件数は、統計の数と同じになる
 	for query, want := range map[string][]string{
 		"own": {"sat2", "gap", "first", "sat1"}, "guest": {"guest", "again", "party"}, "official": {"official"},
 		"collab&with=" + url.QueryEscape(other.Name): {"sat1", "guest", "again", "party"}, "together&with=" + url.QueryEscape("公式の人"): {"official"},

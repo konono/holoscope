@@ -1,5 +1,5 @@
 {{template "header" .}}
-<h1 class="mb-6">推しのまとめ</h1>
+<h1 class="mb-6">推しの統計</h1>
 {{if not .Oshi}}<section class="card card-content"><p class="mb-4">推しを選ぶと、配信の回数や、よく配信する曜日と時間帯が見られます。</p><a class="btn btn-primary" href="/oshi">推しを選ぶ</a></section>{{end}}
 <nav class="mb-8 space-y-3" aria-label="メンバー">
   {{with .Oshi}}<ul class="chips">{{range .}}<li data-member="{{.ChannelID}}"{{if eq .ChannelID $.Member.ChannelID}} class="chosen"{{end}}><a href="/stats?member={{.ChannelID}}&amp;year={{$.Year}}{{with $.AlsoIDs}}&amp;also={{.}}{{end}}"{{if eq .ChannelID $.Member.ChannelID}} aria-current="page"{{end}}>{{with .Mark}}<span class="mark" aria-hidden="true">{{.}}</span>{{end}}<span>{{.Name}}</span></a></li>{{end}}</ul>{{end}}
@@ -11,7 +11,7 @@
 </nav>
 {{if .Member.ChannelID}}
 <div class="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-  <div><h2 class="text-xl">{{with .Member.Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Member.Name}}の{{.Year}}年</h2>{{if .Summary}}<p class="hint mt-1">{{.Start}}から記録した配信をまとめています。</p>{{end}}</div>
+  <div><h2 class="text-xl">{{with .Member.Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Member.Name}}の{{.Year}}年</h2>{{if .Summary}}<p class="hint mt-1">{{.Start}}から記録した配信の統計です。</p>{{end}}</div>
   {{if gt (len .Years) 1}}<nav class="tabs mb-0" aria-label="年">{{range .Years}}<a class="tab" href="/stats?member={{$.Member.ChannelID}}&amp;year={{.}}{{with $.AlsoIDs}}&amp;also={{.}}{{end}}"{{if eq . $.Year}} aria-current="page"{{end}}>{{.}}年</a>{{end}}</nav>{{end}}
 </div>
 {{with .Summary}}
@@ -47,7 +47,7 @@
 </div>
 </div>
 {{else}}
-<p class="card card-content text-center text-muted-foreground">{{.Year}}年の配信は、まだ記録がありません。<br>配信が始まると、ここにまとまっていきます。</p>
+<p class="card card-content text-center text-muted-foreground">{{.Year}}年の配信は、まだ記録がありません。<br>配信が始まると、ここに統計が出ます。</p>
 {{end}}
 {{with .Numbers}}{{if or .Subscribers .Peak}}
 <section class="card card-content mt-6">

@@ -168,11 +168,27 @@ func arrange(members []Member) (arranged []Group, all []Member) {
 
 type oshiGroup struct {
 	Group
-	All bool // 箱推し
+	All    bool // 箱推し
+	Folded bool // スマホでは折りたたむ
+}
+
+// unfoldedOshi は、スマホで折りたたまずに出す推しの目安。この人数を超えたら、次の期・ユニットから折りたたむ
+const unfoldedOshi = 6
+
+type oshiGroups []oshiGroup
+
+// Folded は、スマホで折りたたむ人数
+func (groups oshiGroups) Folded() (count int) {
+	for _, g := range groups {
+		if g.Folded {
+			count += len(g.Members)
+		}
+	}
+	return count
 }
 
 // oshi は、選んだ推しを期・ユニットごとにまとめる。兼任のメンバーは、箱推しの方か、先に並ぶ方にだけ出す
-func oshi(groups []Group, favorites map[string]bool) []oshiGroup {
+func oshi(groups []Group, favorites map[string]bool) oshiGroups {
 	picked := make([]oshiGroup, len(groups))
 	shown := map[string]bool{}
 	for i, g := range groups {
@@ -180,13 +196,14 @@ func oshi(groups []Group, favorites map[string]bool) []oshiGroup {
 		for _, m := range g.Members {
 			all = all && favorites[m.ChannelID]
 		}
-		if picked[i] = (oshiGroup{g, all}); all {
+		if picked[i] = (oshiGroup{Group: g, All: all}); all {
 			for _, m := range g.Members {
 				shown[m.ChannelID] = true
 			}
 		}
 	}
-	var result []oshiGroup
+	var result oshiGroups
+	count := 0
 	for _, g := range picked {
 		if !g.All {
 			members := g.Members
@@ -199,6 +216,8 @@ func oshi(groups []Group, favorites map[string]bool) []oshiGroup {
 			}
 		}
 		if len(g.Members) > 0 {
+			g.Folded = count >= unfoldedOshi
+			count += len(g.Members)
 			result = append(result, g)
 		}
 	}

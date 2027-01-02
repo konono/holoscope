@@ -117,6 +117,17 @@
   .tags { @apply mt-0.5 flex flex-wrap gap-x-4 text-sm; }
   .tags a { @apply py-1 text-muted-foreground underline-offset-4 hover:text-primary hover:underline; }
 
+  /* スマホでは、HTML の順に1列で並べる。PC では home-side だけを右の列に置く */
+  .home { @apply grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_auto_1fr]; }
+  .home > section { @apply lg:col-start-1; }
+  .home-side { @apply grid grid-cols-[minmax(0,1fr)] items-start gap-6 sm:grid-cols-2 lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:grid-cols-1; }
+  /* 推しや配信が増えても縦に長くならないように、スマホでは .folded を折りたたむ。:has() がない古いブラウザでは、すべて出す */
+  section:has(> .fold:not([open])) .folded { @apply max-lg:hidden; }
+  .fold { @apply lg:hidden; }
+  .fold > summary { @apply flex min-h-11 list-none items-center justify-center text-sm font-medium text-primary; }
+  .fold > summary::marker { content: none; }
+  .fold[open] span:first-child, .fold:not([open]) span:last-child { @apply hidden; }
+
   .step { @apply flex gap-4; }
   .step h3 { @apply font-semibold; }
   .step p { @apply mt-1 text-muted-foreground; }

@@ -21,6 +21,8 @@ const (
 	// 手動の同期は、この間隔を空けないと受け付けない
 	manualSyncInterval = 30 * time.Second
 	shownStreams       = 10
+	// スマホではこの件数だけを出し、残りは折りたたむ
+	unfoldedStreams = 3
 
 	// Google の応答を待つ時間 (トークンの更新と作成で最大30秒) より十分に長くする
 	calendarClaimLifetime = 2 * time.Minute
@@ -40,6 +42,7 @@ type Stream struct {
 	// Viewers は視聴中の人数で、分からなければ0。Note は、おすすめする理由
 	Viewers int
 	Note    string
+	Folded  bool // スマホでは折りたたむ
 }
 
 // Own は、推しが自分のチャンネルで配信するなら true
@@ -99,6 +102,7 @@ type streamDay struct {
 	Label   string
 	Live    bool
 	Streams []Stream
+	Folded  bool
 }
 
 var weekdays = [...]string{"日", "月", "火", "水", "木", "金", "土"}
@@ -131,16 +135,20 @@ func (l *streamList) add(stream Stream) {
 	}
 }
 
+// Folded は、スマホで折りたたむ件数
+func (l streamList) Folded() int { return max(0, len(l.Streams)-unfoldedStreams) }
+
 // Days は、配信中と日付ごとにまとめる。Streams は表示する順に並んでいる
 func (l streamList) Days() []streamDay {
 	var days []streamDay
-	for _, stream := range l.Streams {
+	for i, stream := range l.Streams {
+		stream.Folded = i >= unfoldedStreams
 		label := "配信中"
 		if !stream.Live {
 			label = dayLabel(stream.StartAt, time.Now())
 		}
 		if len(days) == 0 || days[len(days)-1].Label != label {
-			days = append(days, streamDay{Label: label, Live: stream.Live})
+			days = append(days, streamDay{Label: label, Live: stream.Live, Folded: stream.Folded})
 		}
 		last := &days[len(days)-1]
 		last.Streams = append(last.Streams, stream)
