@@ -14,25 +14,25 @@ import (
 	"syscall"
 )
 
-const usage = `使い方: holoscopectl <コマンド>
+const usage = `Usage: holoscopectl <command>
 
-  setup            設定ファイルを用意する。最初に1度だけ使う
-  deploy           今のバージョンをビルドし直して起動する。最初の起動と、設定を変えた時に使う
-  status           バージョン、動作状況、利用者の数を表示する
-  backup           データと設定のバックアップを、サーバーの中に保存する
-  upgrade          GitHub の main の最新バージョンに更新する。holoscopectl も更新する
-  restore <file>   データをバックアップの内容に戻す。--settings を付けると、設定と秘密情報も戻す
-  rollback <file>  アプリのバージョンとデータを、バックアップを作った時点に戻す。更新後に問題が見つかった時に使う
-  stop             最後のバックアップを作って停止する。サーバーを再起動しても起動しない。別のサーバーへ移行する時に使う
-  start            stop で停止したものを再開する
+  setup            Create the settings file. Run once, before the first deploy
+  deploy           Build the current version and start it. Run after changing the settings
+  status           Show the version, containers and number of users
+  backup           Save a backup of the data and settings on this server
+  upgrade          Upgrade the app and holoscopectl to the latest main on GitHub
+  restore <file>   Restore the data from a backup. --settings also restores settings and secrets
+  rollback <file>  Go back to the app version and data of a backup, after a bad upgrade
+  stop             Save a last backup and stop, even across reboots. For moving to another server
+  start            Resume after stop
 
-<file> には、バックアップのファイルを指定する。
+<file> is a backup file.
 
-backup と stop は、後ろに - を付けると、バックアップを標準出力にも書き出す。別のマシンに保存する時に使う:
-  ssh <サーバー> holoscopectl backup - > backup.tar.gz
+"backup -" and "stop -" also write the backup to standard output, to save it on another machine:
+  ssh <server> holoscopectl backup - > backup.tar.gz
 
-upgrade、restore、rollback は、先に今のデータをバックアップし、失敗したら元に戻す。
---yes を付けると、確認せずに進める。バックアップは自動では削除しない`
+upgrade, restore and rollback back up the current data first, and undo everything if they fail.
+--yes skips the confirmation. Backups are never deleted automatically.`
 
 type ctl struct {
 	*server
@@ -158,5 +158,5 @@ func (c *ctl) confirm(ctx context.Context, question string) error {
 		}
 	case <-ctx.Done():
 	}
-	return errors.New("中止しました。アプリとデータは変えていません。")
+	return errors.New("cancelled; the app and the data are unchanged")
 }
