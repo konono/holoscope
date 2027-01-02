@@ -79,44 +79,61 @@ SQLite を使うため、同時に動かすコンテナは1つだけにしてく
 
 | 環境 | 使うファイル (`deploy_scripts/web/`) | 起動 |
 |---|---|---|
-| Podman + systemd (RHEL、Fedora など。Podman 5 以降) | `podman/` | `mise run ctl deploy <サーバー>` (下記) |
+| Podman + systemd (RHEL、Fedora など。Podman 5 以降) | `podman/` | `holoscopectl deploy` (下記) |
 | Docker Compose | `compose.yaml` | `docker compose up -d --build` |
 | Kubernetes | `kubernetes.yaml` | イメージをレジストリに置き、`kubectl apply -f kubernetes.yaml` |
 
-Podman の場合は、手元から `holoscopectl` で操作します。サーバーには、root ではないユーザーで ssh 接続できるようにし、`git` と Podman を入れておきます。
+Podman の場合は、サーバーの上で `holoscopectl` を使います。root ではないユーザーでログインし、`git` と Podman を入れておきます。最初に、次を実行します。
 
 ```
-mise run ctl setup <サーバー>          # ソースを取得し、~/.config/holoscope/holoscope.env を作る
-ssh <サーバー>                         # 上のファイルに値を書く。loginctl enable-linger も実行する (ログアウトした後も動かすため)
-mise run ctl deploy <サーバー>         # ビルドして起動する。設定を変えた時もこれを実行する
+git clone https://github.com/konono/holoscope ~/gitrepo/holoscope
+mkdir -p ~/.local/bin
+podman build --target ctl -o ~/.local/bin ~/gitrepo/holoscope   # holoscopectl を入れる
+loginctl enable-linger                                          # ログアウトした後も動かす
+holoscopectl setup                                              # ~/.config/holoscope/holoscope.env を作る。値を書く
+holoscopectl deploy                                             # ビルドして起動する
 ```
 
-動かし始めた後は、次のコマンドを使います。
+動かし始めた後は、次のコマンドを使います。手元からは `ssh <サーバー> holoscopectl status` のように実行できます。
 
 ```
-mise run ctl status  <サーバー>            # 版、動作、利用者の数
-mise run ctl backup  <サーバー>            # データと設定の控えを、手元に保存
-mise run ctl upgrade <サーバー>            # main の最新版に更新
-mise run ctl restore <サーバー> <控え>     # 控えのデータに戻す。--settings で設定と秘密情報も戻す
-mise run ctl rollback <サーバー> <控え>    # 控えを作った時の版とデータに、両方とも戻す
-mise run ctl move    <元> <先>             # 別のサーバーへ移し、元のサーバーを止める
+holoscopectl status            # 版、動作、利用者の数
+holoscopectl deploy            # 設定を変えた後に、起動し直す
+holoscopectl backup            # データと設定の控えを作る
+holoscopectl upgrade           # main の最新版に更新する。holoscopectl も新しくなる
+holoscopectl restore <控え>    # 控えのデータに戻す。--settings で設定と秘密情報も戻す
+holoscopectl rollback <控え>   # 控えを作った時の版とデータに、両方とも戻す
 ```
 
-`<サーバー>` は ssh で接続する名前です。`upgrade`、`restore`、`rollback`、`move` は、先に今のデータの控えを手元に取り、失敗したら元の版とデータに自動で戻します。新しいサーバーに今のデータを移す時は、`setup` は要りません。`restore --settings` か `move` を使います。
+`upgrade`、`restore`、`rollback` は、先に今のデータの控えを作り、失敗したら元の版とデータに自動で戻します。
 
-控えは `web/data/servers/` に置きます。**`ENCRYPTION_KEY` などの秘密情報と利用者の情報が入る**ので、人に渡さず、要らなくなったら消してください。自動では消えません。7日より前のものがあれば、控えを作る時に知らせます。退会した人の情報と、YouTube の数値 (30日以内に消す決まり) も残っているためです。
+控えは、サーバーの `~/.local/share/holoscope/backups/` に置きます。サーバーが壊れると一緒に失うので、ときどき手元にも保存してください。
 
-`move` で止めたサーバーは、再起動しても動き出しません。動かし直すには、移した先を止めてから `mise run ctl start <サーバー>` を使います。両方を動かすと、通知が二重に届きます。
+```
+ssh <サーバー> holoscopectl backup - > 控え.tar.gz
+```
 
-DB の形が変わる更新では、起動時にアプリが DB を新しい形に変えます。更新した後に問題が見つかったら、`upgrade` が最後に表示する `rollback` のコマンドで、更新前に戻せます (更新した後に増えたデータは失われます)。
+控えには **`ENCRYPTION_KEY` などの秘密情報と利用者の情報が入る**ので、人に渡さず、要らなくなったら消してください。自動では消えません。7日より前のものがあれば、控えを作る時に知らせます。退会した人の情報と、YouTube の数値 (30日以内に消す決まり) も残っているためです。
+
+別のサーバーに引っ越す時は、今のサーバーを止めて最後の控えを取り、`setup` の前まで済ませた新しいサーバーで戻します。
+
+```
+ssh <元> holoscopectl stop - > 控え.tar.gz
+scp 控え.tar.gz <先>:
+ssh <先> holoscopectl restore --settings 控え.tar.gz
+```
+
+`stop` で止めたサーバーは、再起動しても動き出しません。動かし直すには、移した先を止めてから `holoscopectl start` を使います。両方を動かすと、通知が二重に届きます。
+
+アプリの版は commit で、DB の形は別の番号で管理しています。更新した後の最初の起動で、アプリが足りない変更を順に DB に加えます。古い版は新しい形の DB では起動しないので、更新前に戻す時は、`upgrade` が最後に表示する `rollback` のコマンドを使います (更新した後に増えたデータは失われます)。
 
 インターネットへの公開には HTTPS が必要です。Cloudflare Tunnel を使う場合は、次のようにします。
 
 1. Cloudflare の画面でトンネルを作り、転送先を `http://holoscope:8080` にする
-2. トークンを渡す。Podman では `~/.config/holoscope/tunnel.env` に `TUNNEL_TOKEN=...` と書き、`mise run ctl deploy <サーバー>` を実行する。Compose では `deploy_scripts/web/.env` に書き、`docker compose --profile tunnel up -d --build` を実行する
+2. トークンを渡す。Podman では `~/.config/holoscope/tunnel.env` に `TUNNEL_TOKEN=...` と書き、サーバーで `holoscopectl deploy` を実行する。Compose では `deploy_scripts/web/.env` に書き、`docker compose --profile tunnel up -d --build` を実行する
 3. Google Cloud の OAuth クライアントに、`<BASE_URL>/auth/callback` を登録する
 
-公開をやめる時は、Podman では `tunnel.env` を消して `mise run ctl deploy <サーバー>` を実行します。Compose では `docker compose --profile tunnel stop tunnel` を実行します。
+公開をやめる時は、Podman では `tunnel.env` を消して サーバーで `holoscopectl deploy` を実行します。Compose では `docker compose --profile tunnel stop tunnel` を実行します。
 
 `mise run web-image` で、手元でイメージをビルドして動作を確かめられます。
 

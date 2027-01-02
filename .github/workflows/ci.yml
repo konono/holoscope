@@ -38,6 +38,7 @@ jobs:
           cp holoscope.env.example holoscope.env
           docker compose --profile tunnel config --quiet
       - run: shellcheck tests/container_smoke.sh web/https/https.sh
-      - name: Check the scripts holoscopectl runs on servers
-        working-directory: web/cmd/holoscopectl
-        run: for f in [!l]*.sh; do cat lib.sh "$f" | shellcheck -s bash -e SC2154,SC2034,SC2317,SC2329 - || exit 1; done
+      - name: Check that holoscopectl runs
+        run: |
+          docker build --target ctl -o ctl .
+          ctl/holoscopectl --help

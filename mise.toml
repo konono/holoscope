@@ -100,12 +100,6 @@ tailwindcss --input tailwind.css --output "$built" --minify
 cmp "$built" static/style.css || { echo "Run: mise run web-css"; exit 1; }
 """
 
-[tasks.ctl]
-description = "Back up, restore, upgrade or move a server (see: mise run ctl)"
-dir = "web"
-raw = true
-run = "go run ./cmd/holoscopectl"
-
 [tasks.web-image]
 description = "Build the container image for the web app and check that it works"
 run = """
