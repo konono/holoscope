@@ -18,6 +18,7 @@ import (
 const (
 	bandHours     = 3 // 時間帯の区切り
 	shownPartners = 10
+	shownBig      = 5
 	// 配信中と終了の確認がこれより離れていたら、いつ終わったか分からないので配信時間に入れない
 	endGap = time.Hour
 )
@@ -41,7 +42,8 @@ type summary struct {
 	Timed         int // Length に入っている配信の数
 	Week          []weekRow
 	Busiest       string
-	Partners      []partnerCount
+	Partners      []partnerCount // 少人数のコラボの相手
+	BigPartners   []partnerCount // 公式や大人数の企画で一緒だった人
 	Kinds         []kindCount
 }
 
@@ -231,16 +233,8 @@ func (s *Server) summarize(channelID string, broadcasts []broadcast) *summary {
 		v.Week = append(v.Week, row)
 	}
 
-	partners := s.partners(broadcasts, channelID)
-	for _, name := range slices.Sorted(maps.Keys(partners)) {
-		m := Member{Name: name}
-		if id := s.scheduleID(name); id != "" {
-			m = s.member(id)
-		}
-		v.Partners = append(v.Partners, partnerCount{m, partners[name]})
-	}
-	slices.SortStableFunc(v.Partners, func(a, b partnerCount) int { return cmp.Compare(b.Count, a.Count) })
-	v.Partners = v.Partners[:min(len(v.Partners), shownPartners)]
+	v.Partners = s.topPartners(s.partners(broadcasts, channelID, false), shownPartners)
+	v.BigPartners = s.topPartners(s.partners(broadcasts, channelID, true), shownBig)
 	for _, mark := range streamMarks {
 		if kinds[mark.Label] > 0 {
 			v.Kinds = append(v.Kinds, kindCount{mark.Label, kinds[mark.Label]})
@@ -248,4 +242,17 @@ func (s *Server) summarize(channelID string, broadcasts []broadcast) *summary {
 	}
 	slices.SortStableFunc(v.Kinds, func(a, b kindCount) int { return cmp.Compare(b.Count, a.Count) })
 	return v
+}
+
+// topPartners は、回数の多い順に limit 人までを返す
+func (s *Server) topPartners(counts map[string]int, limit int) (top []partnerCount) {
+	for _, name := range slices.Sorted(maps.Keys(counts)) {
+		m := Member{Name: name}
+		if id := s.scheduleID(name); id != "" {
+			m = s.member(id)
+		}
+		top = append(top, partnerCount{m, counts[name]})
+	}
+	slices.SortStableFunc(top, func(a, b partnerCount) int { return cmp.Compare(b.Count, a.Count) })
+	return top[:min(len(top), limit)]
 }

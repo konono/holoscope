@@ -26,8 +26,12 @@
 <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-1">
   <section class="card card-content">
     <h2 class="mb-3">よくコラボする相手</h2>
-    {{if .Partners}}<ol class="counts">{{range .Partners}}<li><span>{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span><b>{{.Count}}回</b></li>{{end}}</ol><p class="hint mt-3">同じ日のコラボは、1回と数えます。</p>{{else}}<p class="text-muted-foreground">コラボは、まだ記録がありません。</p>{{end}}
+    {{if .Partners}}<ol class="counts">{{range .Partners}}<li><span>{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span><b>{{.Count}}回</b></li>{{end}}</ol><p class="hint mt-3">メンバーの枠での、5人までのコラボです。両方の枠で同時に配信したものは、1回と数えます。</p>{{else}}<p class="text-muted-foreground">5人までのコラボは、まだ記録がありません。</p>{{end}}
   </section>
+  {{if .BigPartners}}<section class="card card-content">
+    <h2 class="mb-3">公式や大人数の企画での共演</h2>
+    <ol class="counts">{{range .BigPartners}}<li><span>{{with .Mark}}<span aria-hidden="true">{{.}}</span> {{end}}{{.Name}}</span><b>{{.Count}}回</b></li>{{end}}</ol><p class="hint mt-3">公式チャンネルの配信と、6人以上の企画です。</p>
+  </section>{{end}}
   {{if .Kinds}}<section class="card card-content">
     <h2 class="mb-3">配信の種類</h2>
     <ul class="counts">{{range .Kinds}}<li><span>{{.Label}}</span><b>{{.Count}}回</b></li>{{end}}</ul><p class="hint mt-3">タイトルから見分けています。</p>

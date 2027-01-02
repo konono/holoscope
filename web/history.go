@@ -13,6 +13,14 @@ var holoduleNames = map[string]string{
 	"ラプラス": "ラプラス・ダークネス",
 }
 
+// 個人ではなく、公式が配信するチャンネルの、ホロジュールでの名前
+var officialHosts = []string{"ホロライブ", "holo EN", "ホロドリ", "holoANroom", "HOLOSTARSEN", "ReGLOSS", "FLOW GLOW", "アソビ★まわり隊！"}
+
+const (
+	bigCast    = 6                // 出演がこの人数以上なら、大人数の企画とみなす
+	sameCollab = 30 * time.Minute // 同じ相手との別々の枠での開始がこれより近ければ、同じコラボとみなす
+)
+
 // broadcast は、記録した1件の配信
 type broadcast struct {
 	Title       string
@@ -74,6 +82,14 @@ func (s *Server) scheduleID(name string) string {
 	return ""
 }
 
+// memberName は、ホロジュールでの名前を、表記の違いをそろえて返す
+func (s *Server) memberName(name string) string {
+	if id := s.scheduleID(name); id != "" {
+		return s.names[id]
+	}
+	return name
+}
+
 // scheduleNames は、メンバーのホロジュールでの名前を返す
 func (s *Server) scheduleNames(channelID string) []string {
 	names := []string{s.names[channelID]}
@@ -85,28 +101,38 @@ func (s *Server) scheduleNames(channelID string) []string {
 	return names
 }
 
-// partners は、member と一緒に配信した人の名前と回数を返す。
-// 同じコラボを両方の枠で配信することがあるため、同じ日のものは1回と数える
-func (s *Server) partners(broadcasts []broadcast, member string) map[string]int {
-	days := map[string]map[string]bool{}
+// big は、公式チャンネルの配信か大人数の企画なら true を返す。一緒に出ていても、仲の良さとは別に数える
+func (b broadcast) big() bool {
+	return slices.Contains(officialHosts, b.Host) || len(b.cast()) >= bigCast
+}
+
+// partners は、member と一緒に配信した人の名前と回数を返す。big で、公式や大人数の企画と、それ以外のどちらを数えるかを選ぶ。
+// 両方の枠で配信した同じコラボは、1回と数える。broadcasts は古い順に渡す
+func (s *Server) partners(broadcasts []broadcast, member string, big bool) map[string]int {
+	type collab struct {
+		start time.Time
+		hosts []string // このコラボを配信した枠
+	}
+	counts, latest := map[string]int{}, map[string]collab{}
 	for _, b := range broadcasts {
 		cast := b.cast()
-		if len(cast) < 2 || !slices.ContainsFunc(cast, func(name string) bool { return s.scheduleID(name) == member }) {
+		if b.big() != big || !slices.ContainsFunc(cast, func(name string) bool { return s.scheduleID(name) == member }) {
 			continue
 		}
+		host := s.memberName(b.Host)
 		for _, name := range cast {
-			if s.scheduleID(name) == member {
+			if s.scheduleID(name) == member || slices.Contains(officialHosts, name) {
 				continue
 			}
-			if days[name] == nil {
-				days[name] = map[string]bool{}
+			name = s.memberName(name)
+			last, found := latest[name]
+			if !found || b.Start.Sub(last.start) > sameCollab || slices.Contains(last.hosts, host) {
+				counts[name]++
+				last = collab{start: b.Start}
 			}
-			days[name][b.Start.Format(time.DateOnly)] = true
+			last.hosts = append(last.hosts, host)
+			latest[name] = last
 		}
-	}
-	counts := map[string]int{}
-	for name, on := range days {
-		counts[name] = len(on)
 	}
 	return counts
 }
