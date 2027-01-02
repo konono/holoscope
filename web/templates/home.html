@@ -2,8 +2,7 @@
 <h1 class="mb-6">ホーム</h1>
 {{template "messages" .}}
 {{range .Memorials}}{{if not .Days}}<p class="celebrate" data-member="{{.ChannelID}}"><span aria-hidden="true">{{.Icon}}</span> 今日は{{with .Mark}}<span aria-hidden="true">{{.}}</span>{{end}}<b>{{.Who}}</b>{{if eq .What "誕生日"}}の誕生日{{else}}のデビュー{{.What}}{{end}}。おめでとうございます！</p>
-{{end}}{{end}}<div class="grid items-start gap-6 lg:grid-cols-[1fr_20rem]">
-<div class="grid min-w-0 gap-6">
+{{end}}{{end}}<div class="home">
 <section class="card">
   <div class="card-header"><div><h2>{{if or .Settings.Favorites .Reconnect (not .User.CalendarID) (eq .Sync.Status "calendar_missing")}}これからの配信{{else}}はじめかた{{end}}</h2>{{if .Settings.Favorites}}<p class="hint">Googleカレンダーの「ホロライブ配信予定」に自動で入ります。</p>{{end}}</div>{{if .User.CalendarID}}<a class="link text-sm" href="https://calendar.google.com/calendar/" target="_blank" rel="noreferrer">Googleカレンダーを開く</a>{{end}}</div>
   {{if .Reconnect}}
@@ -29,7 +28,8 @@
   </ol>
   {{else if .Sync.Coming.Streams}}
   {{template "streams" .Sync.Coming}}
-  {{with .Sync.Coming.More}}<p class="hint border-t px-6 py-3">ほか{{.}}件は、カレンダーで確認できます。</p>{{end}}
+  {{with .Sync.Coming.Folded}}<details class="fold"><summary><span>ほか{{.}}件を見る</span><span>閉じる</span></summary></details>{{end}}
+  {{with .Sync.Coming.More}}<p class="folded hint border-t px-6 py-3">ほか{{.}}件は、カレンダーで確認できます。</p>{{end}}
   {{else if .Sync.Busy}}
   <p class="card-content py-12 text-center text-muted-foreground">配信予定を調べています。</p>
   {{else if eq .Sync.Status "error"}}
@@ -42,30 +42,12 @@
   <p class="card-content py-12 text-center text-muted-foreground">これから、推しの配信予定を調べます。</p>
   {{end}}
 </section>
-{{if and .Sync.Past.Streams .Settings.Favorites (not .Reconnect)}}
-<section class="card">
-  <div class="card-header"><div><h2>最近の配信</h2><p class="hint">昨日からの、終わった配信です。アーカイブが残っていれば、今からでも見られます。</p></div></div>
-  {{template "streams" .Sync.Past}}
-  {{if .Sync.Past.More}}<p class="hint border-t px-6 py-3">新しい{{len .Sync.Past.Streams}}件を出しています。</p>{{end}}
-</section>
-{{end}}
-{{if .Settings.Favorites}}
-<section class="card overflow-hidden">
-  <div class="card-header"><h2>したいことから選ぶ</h2></div>
-  <ul class="wants">
-    <li><a href="/help#remind"><b>配信が始まる前に知らせてほしい</b><span>GoogleカレンダーかDiscordの通知を使います</span></a></li>
-    <li><a href="/help#phone"><b>スマホで予定を見たい</b><span>いつものカレンダーアプリに表示できます</span></a></li>
-    <li><a href="/oshi"><b>推しが増えた、選び直したい</b><span>選び直すと、予定も入れ替わります</span></a></li>
-    <li><a href="/help#missing"><b>見たい配信が出てこない</b><span>よくある理由と、確かめ方</span></a></li>
-  </ul>
-</section>
-{{end}}
-</div>
-<div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-1">
+<div class="home-side">
   {{if .Settings.Favorites}}
   <section class="card card-content">
     <div class="mb-3 flex items-center justify-between gap-3"><h2>推し</h2><a class="link text-sm" href="/oshi">変更する</a></div>
-    <dl class="oshi">{{range .Oshi}}<dt>{{.Name}}{{if .All}}<span class="badge">箱推し</span>{{end}}</dt><dd><ul class="chips">{{range .Members}}<li data-member="{{.ChannelID}}"><a{{with .URL}} href="{{.}}" target="_blank" rel="noreferrer"{{end}}>{{with .Mark}}<span class="mark" aria-hidden="true">{{.}}</span>{{end}}<span>{{.Name}}</span>{{with $.Near .ChannelID 30}}<small>{{.Icon}} {{.Countdown}}</small>{{end}}</a></li>{{end}}</ul></dd>{{end}}</dl>
+    <dl class="oshi">{{range .Oshi}}<dt{{if .Folded}} class="folded"{{end}}>{{.Name}}{{if .All}}<span class="badge">箱推し</span>{{end}}</dt><dd{{if .Folded}} class="folded"{{end}}><ul class="chips">{{range .Members}}<li data-member="{{.ChannelID}}"><a{{with .URL}} href="{{.}}" target="_blank" rel="noreferrer"{{end}}>{{with .Mark}}<span class="mark" aria-hidden="true">{{.}}</span>{{end}}<span>{{.Name}}</span>{{with $.Near .ChannelID 30}}<small>{{.Icon}} {{.Countdown}}</small>{{end}}</a></li>{{end}}</ul></dd>{{end}}</dl>
+    {{with .Oshi.Folded}}<details class="fold"><summary><span>ほか{{.}}人を見る</span><span>閉じる</span></summary></details>{{end}}
   </section>
   {{end}}
   {{if and .User.CalendarID .Settings.Favorites (not .Reconnect) (or .Sync.Busy (ne .Sync.Status "calendar_missing"))}}
@@ -92,6 +74,25 @@
     <a class="link text-sm" href="/notifications">通知を設定</a>
   </section>
 </div>
+{{if and .Sync.Past.Streams .Settings.Favorites (not .Reconnect)}}
+<section class="card">
+  <div class="card-header"><div><h2>最近の配信</h2><p class="hint">昨日からの、終わった配信です。アーカイブが残っていれば、今からでも見られます。</p></div></div>
+  {{template "streams" .Sync.Past}}
+  {{with .Sync.Past.Folded}}<details class="fold"><summary><span>ほか{{.}}件を見る</span><span>閉じる</span></summary></details>{{end}}
+  {{if .Sync.Past.More}}<p class="folded hint border-t px-6 py-3">新しい{{len .Sync.Past.Streams}}件を出しています。</p>{{end}}
+</section>
+{{end}}
+{{if .Settings.Favorites}}
+<section class="card overflow-hidden">
+  <div class="card-header"><h2>したいことから選ぶ</h2></div>
+  <ul class="wants">
+    <li><a href="/help#remind"><b>配信が始まる前に知らせてほしい</b><span>GoogleカレンダーかDiscordの通知を使います</span></a></li>
+    <li><a href="/help#phone"><b>スマホで予定を見たい</b><span>いつものカレンダーアプリに表示できます</span></a></li>
+    <li><a href="/oshi"><b>推しが増えた、選び直したい</b><span>選び直すと、予定も入れ替わります</span></a></li>
+    <li><a href="/help#missing"><b>見たい配信が出てこない</b><span>よくある理由と、確かめ方</span></a></li>
+  </ul>
+</section>
+{{end}}
 </div>
 <p class="mt-10 text-sm"><a class="text-muted-foreground underline underline-offset-4 hover:text-foreground" href="/account/delete">退会する</a></p>
 {{template "footer" .}}

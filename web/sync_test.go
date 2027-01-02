@@ -334,6 +334,42 @@ func TestStreamsAreGroupedByDay(t *testing.T) {
 		dayLabel(at, at.AddDate(0, 0, -3)) == "1月2日（土）", "labels use Japan time")
 }
 
+// 推しや配信が増えても、スマホで下のボタンが遠くならない
+func TestHomeFoldsLongListsOnPhones(t *testing.T) {
+	a, b, _ := memberApp(t)
+	var ids []string
+	for _, g := range a.server.groups[:3] {
+		for _, m := range g.Members {
+			ids = append(ids, m.ChannelID)
+		}
+	}
+	a.store.SaveFavorites(t.Context(), 1, ids)
+	a.store.db.Exec("UPDATE users SET sync_status = 'ok', synced_at = unixepoch()")
+	add := func(from, to int) string {
+		for i := from; i < to; i++ {
+			a.store.db.Exec("INSERT INTO streams (user_id, video_id, title, start_at, live) VALUES (1, ?, 'T', ?, 0)", i, time.Now().Add(time.Hour).Unix()+int64(i))
+		}
+		_, body := b.do("GET", "/", nil)
+		return body
+	}
+	body := add(0, 3)
+	check(t, !strings.Contains(body, "件を見る") && !strings.Contains(body, `class="stream folded"`), body)
+	body = add(3, 12)
+	check(t, strings.Contains(body, "ほか7件を見る") && strings.Count(body, `class="stream folded"`) == 7 && strings.Contains(body, "ほか2件は"), body)
+	shown := oshi(a.server.groups, map[string]bool{ids[0]: true})
+	check(t, shown.Folded() == 0, "folded a single member")
+	shown = oshi(a.server.groups, func() map[string]bool {
+		v, err := a.store.Settings(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Favorites
+	}())
+	check(t, !shown[0].Folded && shown[len(shown)-1].Folded && strings.Contains(body, fmt.Sprintf("ほか%d人を見る", shown.Folded())), body)
+	order := regexp.MustCompile(`(?s)これからの配信.*<h2>推し<.*今すぐカレンダー同期.*Discord通知<.*したいことから選ぶ`)
+	check(t, order.MatchString(body), "the guide comes last")
+}
+
 func TestHomeDoesNotClaimNoStreamsAfterAProblem(t *testing.T) {
 	a, b, _ := memberApp(t)
 	a.store.SaveFavorites(t.Context(), 1, []string{a.server.members[0].ChannelID})

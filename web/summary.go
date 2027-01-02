@@ -34,7 +34,7 @@ type summaryPage struct {
 	Numbers *channelNumbers
 }
 
-// summary は、1人の1年分のまとめ
+// summary は、1人の1年分の統計
 type summary struct {
 	Streams, Days int // 自分の枠の配信と、その日数
 	Guest         int // ほかの人の枠への出演
@@ -162,7 +162,7 @@ func (s *Server) loadSummary(c *echo.Context) (p summaryPage, broadcasts []broad
 	if err != nil {
 		return p, nil, err
 	}
-	p = summaryPage{page: page{Title: "推しのまとめ", User: u}, Oshi: settings.pick(s.members), Year: time.Now().In(jst).Year()}
+	p = summaryPage{page: page{Title: "推しの統計", User: u}, Oshi: settings.pick(s.members), Year: time.Now().In(jst).Year()}
 	chosen := c.QueryParam("member")
 	also := append(strings.Split(c.QueryParam("also"), ","), chosen)
 	for _, m := range s.members {
@@ -224,7 +224,7 @@ func (s *Server) summary(c *echo.Context) error {
 	return c.Render(http.StatusOK, "summary.html", p)
 }
 
-// breakdownPage は、まとめの1つの数の内訳。Entries の1件は、同じコラボを配信した枠をまとめたもの
+// breakdownPage は、統計の1つの数の内訳。Entries の1件は、同じコラボを配信した枠をまとめたもの
 type breakdownPage struct {
 	summaryPage
 	Heading string
@@ -241,7 +241,7 @@ func (s *Server) breakdown(c *echo.Context) error {
 		return err
 	}
 	p := breakdownPage{summaryPage: loaded, person: s.person}
-	p.Title = "推しのまとめの内訳"
+	p.Title = "推しの統計の内訳"
 	id, with := p.Member.ChannelID, s.memberName(c.QueryParam("with"))
 	pick := func(keep func(b broadcast, own bool) bool) {
 		for _, b := range broadcasts {

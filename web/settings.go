@@ -73,7 +73,7 @@ type settingsPage struct {
 	page
 	Settings  *Settings
 	Groups    []Group
-	Oshi      []oshiGroup
+	Oshi      oshiGroups
 	Memorials []memorial
 	Notice    string
 	Sync      *SyncState
