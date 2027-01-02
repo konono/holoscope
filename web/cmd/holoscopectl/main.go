@@ -23,6 +23,8 @@ import (
 
 const usage = `使い方: mise run ctl <コマンド>
 
+  setup   <サーバー>             新しいサーバーに、ソースと設定ファイルを用意する
+  deploy  <サーバー>             今の版をビルドし直して起動する。最初の起動と、設定を変えた時に使う
   status  <サーバー>             版、動作、利用者の数を表示する
   backup  <サーバー>             データと設定の控えを、手元に保存する
   upgrade <サーバー>             GitHub の main の最新版に更新する
@@ -51,6 +53,10 @@ var (
 	statusScript string
 	//go:embed backup.sh
 	backupScript string
+	//go:embed setup.sh
+	setupScript string
+	//go:embed deploy.sh
+	deployScript string
 	//go:embed prepare.sh
 	prepareScript string
 	//go:embed restore.sh
@@ -105,7 +111,7 @@ func (c *ctl) run(ctx context.Context, args []string) error {
 			words = append(words, arg)
 		}
 	}
-	counts := map[string]int{"status": 1, "backup": 1, "upgrade": 1, "restore": 2, "rollback": 2, "move": 2, "start": 1}
+	counts := map[string]int{"setup": 1, "deploy": 1, "status": 1, "backup": 1, "upgrade": 1, "restore": 2, "rollback": 2, "move": 2, "start": 1}
 	if len(words) == 0 || counts[words[0]] != len(words)-1 || c.settings && words[0] != "restore" {
 		return errors.New(usage)
 	}
@@ -121,6 +127,13 @@ func (c *ctl) run(ctx context.Context, args []string) error {
 	switch command {
 	case "status":
 		return remote(ctx, hosts[0], nil, c.out, statusScript)
+	case "setup":
+		return remote(ctx, hosts[0], nil, c.out, setupScript)
+	case "deploy":
+		if err := c.confirm(hosts[0] + " を起動し直します。動いていれば、数十秒ほど止まります。続けますか?"); err != nil {
+			return err
+		}
+		return remote(ctx, hosts[0], nil, c.out, deployScript)
 	case "backup":
 		path, err := c.backup(ctx, hosts[0])
 		if err == nil && path == "" {
@@ -308,7 +321,7 @@ func (c *ctl) upgrade(ctx context.Context, host string) error {
 	// 表示した版と、実際に入れる版を同じにする
 	target, _, _ := strings.Cut(changes.String(), " ")
 	fmt.Fprintf(c.out, "%s に入る変更:\n%s", host, changes.String())
-	if err := c.confirm(host + " を更新します。続けますか?"); err != nil {
+	if err := c.confirm(host + " を更新します。入れ替える間、数十秒ほど止まります。続けますか?"); err != nil {
 		return err
 	}
 	path, err := c.backup(ctx, host)
@@ -335,7 +348,7 @@ func (c *ctl) restore(ctx context.Context, host, path, mode string) error {
 	if mode == "rollback" {
 		target = "版とデータ"
 	}
-	if err := c.confirm(fmt.Sprintf("%s の%sを、控え %s の時点に戻します。その後に増えたデータは失われます。続けますか?",
+	if err := c.confirm(fmt.Sprintf("%s の%sを、控え %s の時点に戻します。その後に増えたデータは失われ、入れ替える間、数十秒ほど止まります。続けますか?",
 		host, target, filepath.Base(path))); err != nil {
 		return err
 	}

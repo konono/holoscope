@@ -41,6 +41,16 @@ running() {
 
 masked() { [ "$(systemctl --user is-enabled holoscope.service 2>/dev/null || true)" = masked ]; }
 
+# 引っ越しで止めたサーバーを誤って動かすと、通知が二重に届く
+refuse_moved() { [ ! -e "$settings/moved" ] || fail "引っ越しで止めたサーバーです。動かし直すには start を使ってください。"; }
+
+clone_repo() {
+  [ ! -e "$repo" ] || return 0
+  say "$repo に取得しています"
+  mkdir -p "$(dirname "$repo")"
+  git clone -q https://github.com/konono/holoscope "$repo"
+}
+
 enter_repo() {
   [ -d "$repo/.git" ] || fail "$repo がありません。"
   cd "$repo"
@@ -48,15 +58,35 @@ enter_repo() {
   [ -z "$(git status --porcelain --untracked-files=no)" ] || fail "$repo に commit していない変更があります。"
 }
 
+# tunnel.env を消したら、公開をすぐに止める。後のビルドに失敗しても、止めたままにする
+close_tunnel() {
+  if [ -e "$settings/tunnel.env" ] || [ ! -e "$units/holoscope-tunnel.container" ]; then return 0; fi
+  systemctl --user stop holoscope-tunnel.service
+  rm "$units/holoscope-tunnel.container"
+  systemctl --user daemon-reload
+  say "トンネルを止めました"
+}
+
+# 動いているものには触れずに、今のソースからイメージを作って確かめる
 build() {
   say "ビルドしています"
-  # 古い版の deploy.sh は、知らない引数を無視して入れ替えまで進むので、対応しているかを先に見る
-  if grep -qF -- '= --build ]' deploy_scripts/web/podman/deploy.sh; then
-    deploy_scripts/web/podman/deploy.sh --build
-  else # --build がなかったころの版
-    podman build --build-arg VERSION="$(git rev-parse --short HEAD)" -t "$image:new" .
-  fi >"$work/log" 2>&1 </dev/null || { tail -20 "$work/log" >&2; fail "ビルドできませんでした。"; }
-  podman image exists "$image:new" || fail "ビルドしたイメージが見つかりません。"
+  {
+    podman build --build-arg VERSION="$(git rev-parse --short HEAD)" -t "$image:new" . &&
+      # /healthz では分からない、同期する側の問題を、入れ替える前に見つける
+      podman run --rm --pull never --network none --entrypoint /app/.venv/bin/python "$image:new" -c 'import web_runner.__main__'
+  } >"$work/log" 2>&1 </dev/null || { tail -20 "$work/log" >&2; fail "ビルドできませんでした。"; }
+}
+
+# systemd に渡す定義を、今のソースと設定に合わせる。tunnel.env がなければトンネルは動かさない
+install_units() {
+  mkdir -p "$units"
+  (cd deploy_scripts/web/podman && cp holoscope.container holoscope-data.volume holoscope.network "$units/") || return 1
+  if [ -e "$settings/tunnel.env" ]; then
+    cp deploy_scripts/web/podman/holoscope-tunnel.container "$units/" || return 1
+  else
+    rm -f "$units/holoscope-tunnel.container" || return 1
+  fi
+  systemctl --user daemon-reload
 }
 
 # ここから先で失敗したら、版、設定、データを元に戻して起動し直す。old_commit は先に決めておく
@@ -105,14 +135,8 @@ recover() {
   if [ -n "$saved" ]; then db "$tool" "$load_db" <"$work/before.db" || ok=; fi
   if [ -n "$old_image" ]; then
     podman tag "$old_image" "$image:current" || ok=
-    (cd deploy_scripts/web/podman && cp holoscope.container holoscope-data.volume holoscope.network "$units/") || ok=
   fi
-  if [ -e "$settings/tunnel.env" ]; then
-    cp deploy_scripts/web/podman/holoscope-tunnel.container "$units/" || ok=
-  else
-    rm -f "$units/holoscope-tunnel.container" || ok=
-  fi
-  systemctl --user daemon-reload || ok=
+  install_units || ok=
   if [ -n "$ok" ] && [ -z "$fresh" ] && [ -n "$services" ]; then
     # shellcheck disable=SC2086
     systemctl --user reset-failed $services 2>/dev/null
@@ -132,15 +156,26 @@ recover() {
   exit "$unchanged"
 }
 
+# build で作ったイメージに入れ替えて起動する。先に stop_safely で止めておく
 deploy() {
   say "起動しています"
-  deploy_scripts/web/podman/deploy.sh >"$work/log" 2>&1 </dev/null || { tail -20 "$work/log" >&2; exit 1; }
-  # アプリとトンネルは deploy.sh が起動している
-  local others
+  podman tag "$image:new" "$image:current"
+  install_units
+  systemctl --user unmask holoscope.service holoscope-tunnel.service >/dev/null 2>&1 || true
+  # アプリは、/healthz が応答するまで起動完了にならない。残りは、止める前に動いていたもの
+  local others tunnel=
   others=$(awk '$1 && $1 !~ /^holoscope(-tunnel)?\.service$/' <<<"$services")
+  if [ -e "$settings/tunnel.env" ]; then tunnel=holoscope-tunnel.service; fi
   # shellcheck disable=SC2086
-  [ -z "$others" ] || systemctl --user start $others
+  if ! systemctl --user start holoscope.service $tunnel $others; then
+    journalctl --user -u holoscope.service -n 15 --no-pager -o cat >&2 || true
+    fail "起動できませんでした。"
+  fi
   trap 'rm -rf "$work"' EXIT
+  podman untag "$image:new" "$image:new" || true
+  if [ "$(loginctl show-user "$(id -un)" -p Linger --value)" != yes ]; then
+    say "サーバーからログアウトすると止まります。サーバーで loginctl enable-linger を実行してください。"
+  fi
 }
 
 # 引っ越しのために止めたサービスを、動かし直す

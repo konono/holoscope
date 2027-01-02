@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"os"
@@ -81,7 +82,8 @@ case $verb in
   daemon-reload | reset-failed) ;;
   *) echo "systemctl $verb" >&2; exit 99 ;;
 esac`,
-	"loginctl": "#!/bin/bash\necho yes",
+	"loginctl":   "#!/bin/bash\necho yes",
+	"journalctl": "#!/bin/bash",
 }
 
 type world struct {
@@ -157,7 +159,7 @@ func (w *world) server(host, user string) {
 	w.sh("mkdir -p " + home + "/gitrepo && git clone -q " + w.origin + " " + home + "/gitrepo/holoscope")
 	w.write(home+"/.config/holoscope/holoscope.env", "ENCRYPTION_KEY=key-"+host+"\nYOUTUBE_STATS_DAYS=29\n", 0o600)
 	w.write(home+"/.config/holoscope/tunnel.env", "TUNNEL_TOKEN=token-"+host+"\n", 0o600)
-	w.sh("HOME=" + home + " USER=me " + home + "/gitrepo/holoscope/deploy_scripts/web/podman/deploy.sh 2>&1")
+	w.must("deploy", host)
 	w.sql(host, `CREATE TABLE users (name TEXT); CREATE TABLE history (id); CREATE TABLE viewers (at INTEGER);
 		CREATE TABLE runner_state (key TEXT); INSERT INTO runner_state VALUES ('snapshot'), ('kept');
 		INSERT INTO viewers VALUES (unixepoch() - 25 * 86400), (unixepoch());
@@ -260,30 +262,57 @@ func TestBackupAndRestore(t *testing.T) {
 	w.expect("a", "holoscope holoscope-tunnel / first / first / ENCRYPTION_KEY=key-a / subaru")
 }
 
-// --build がなかったころの deploy.sh は、知らない引数を無視して、入れ替えまで進む
-func TestVersionWithoutBuildOnly(t *testing.T) {
+// 新しいサーバーは、setup で設定を用意し、値を書いてから deploy で起動する
+func TestSetupAndDeploy(t *testing.T) {
 	w := newWorld(t)
-	script := w.origin + "/deploy_scripts/web/podman/deploy.sh"
-	body, err := os.ReadFile(script)
-	if err != nil {
-		t.Fatal(err)
+	w.sh("mkdir -p " + w.home("a") + "/gitrepo && git clone -q " + w.origin + " " + w.home("a") + "/gitrepo/holoscope")
+	if w.run("deploy", "a") == nil {
+		t.Error("deployed without settings")
 	}
-	old := strings.Replace(string(body), `= --build ]`, `= --unused ]`, 1)
-	if old == string(body) || !strings.Contains(old, "--build-arg") {
-		t.Fatal("could not make the old script")
+	w.must("setup", "a")
+	env := w.home("a") + "/.config/holoscope/holoscope.env"
+	key := w.sh("grep ^ENCRYPTION_KEY= " + env)
+	if raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(key, "ENCRYPTION_KEY=")); err != nil || len(raw) != 32 {
+		t.Errorf("bad key: %v", err)
 	}
-	w.write(script, old, 0o755)
-	w.commit("old")
-	w.server("a", "subaru")
-	want := w.state("a")
-	w.must("backup", "a")
-	w.must("restore", "a", w.backups("a")[0])
-	w.expect("a", want)
-	w.write(script, string(body), 0o755)
-	w.commit("new")
-	w.must("upgrade", "a")
-	w.must("rollback", "a", w.backups("a")[0])
-	w.expect("a", want)
+	if info, _ := os.Stat(env); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v", info.Mode())
+	}
+	w.must("setup", "a") // 書いた設定を上書きしない
+	if w.sh("grep ^ENCRYPTION_KEY= "+env) != key {
+		t.Error("replaced the settings")
+	}
+	active := func() string { return w.sh("echo $(ls " + w.home("a") + "/active)") }
+	w.sh("touch " + w.home("a") + "/crash-once") // 設定の誤りなどで、最初は起動できない
+	if w.run("deploy", "a") == nil || active() != "" {
+		t.Errorf("active = %s", active())
+	}
+	w.must("deploy", "a")
+	if got := active(); got != "holoscope" {
+		t.Errorf("active = %s", got)
+	}
+	// トンネルは、設定を置けば動き、消せば止まる
+	tunnel := w.home("a") + "/.config/holoscope/tunnel.env"
+	w.write(tunnel, "TUNNEL_TOKEN=x\n", 0o600)
+	w.must("deploy", "a")
+	if got := active(); got != "holoscope holoscope-tunnel" {
+		t.Errorf("active = %s", got)
+	}
+	w.sh("rm " + tunnel)
+	// ビルドできなくても、公開は先に止める
+	broken := w.home("a") + "/gitrepo/holoscope/broken"
+	w.write(broken, "", 0o644)
+	if w.run("deploy", "a") == nil || active() != "holoscope" {
+		t.Errorf("active = %s", active())
+	}
+	if _, err := os.Stat(w.home("a") + "/.config/containers/systemd/holoscope-tunnel.container"); err == nil {
+		t.Error("the tunnel would start again after a reboot")
+	}
+	w.sh("rm " + broken)
+	w.must("deploy", "a")
+	if got := w.sh("echo $(ls " + w.home("a") + "/active " + w.home("a") + "/.config/containers/systemd)"); strings.Contains(got, "tunnel") {
+		t.Errorf("tunnel is left: %s", got)
+	}
 }
 
 // 続けて控えを作っても、前の控えを上書きしない
@@ -443,6 +472,12 @@ func TestMove(t *testing.T) {
 	w.must("move", "b", "a") // 戻ってこられる
 	w.expect("a", "holoscope holoscope-tunnel / first / first / ENCRYPTION_KEY=key-a / korone")
 	w.expect("b", "/ first / first / ENCRYPTION_KEY=key-a / korone")
+	stopped := w.state("b")
+	w.commit("second")
+	if w.run("deploy", "b") == nil || w.run("upgrade", "b") == nil {
+		t.Error("started a server which was moved")
+	}
+	w.expect("b", stopped)
 	if w.run("start", "a") == nil {
 		t.Error("started a server which is already in use")
 	}

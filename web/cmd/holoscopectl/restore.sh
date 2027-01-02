@@ -30,7 +30,6 @@ if [ "${1:-}" = settings ]; then
     rm -f "$settings/tunnel.env"
   fi
 fi
-systemctl --user unmask holoscope.service holoscope-tunnel.service >/dev/null 2>&1 || true
 db "$image:new" "$load_db" <"$work/in/holoscope.db"
 deploy
 rm -f "$settings/moved"
