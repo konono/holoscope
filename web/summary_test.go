@@ -187,7 +187,7 @@ func TestSummaryOfOtherMembers(t *testing.T) {
 	check(t, strings.Contains(get("/stats"), title(oshi)), "an oshi comes first")
 	body = get("/stats?member=" + other.ChannelID + "&also=" + third.ChannelID + ",UCunknown," + oshi.ChannelID)
 	check(t, strings.Contains(body, title(other)) && !strings.Contains(body, "UCunknown"), body)
-	check(t, strings.Contains(body, "まだ分かりません") && strings.Contains(body, "終わった時刻が分かる配信だけ"), "the reason should be shown")
+	check(t, strings.Contains(body, "まだ分かりません") && strings.Contains(body, "配信が終わってから数えます"), "the reason should be shown")
 	check(t, strings.Count(body, "を外す") == 2 && !strings.Contains(body, oshi.Name+"を外す"), "only added members can be removed")
 	// 追加したメンバーは、内訳を見て戻っても残る
 	link := regexp.MustCompile(`/stats/details[^"]+show=own`).FindString(body)
@@ -202,4 +202,34 @@ func TestSummaryOfOtherMembers(t *testing.T) {
 	var favorites int
 	a.store.db.QueryRow("SELECT count(*) FROM favorites").Scan(&favorites)
 	check(t, favorites == 1, "looking should not change the oshi")
+}
+
+// YouTube での時刻が分かれば、記録が止まっていた間の配信も数え、正確な長さを使う
+func TestBroadcastsUseExactTimes(t *testing.T) {
+	a, _, _ := memberApp(t)
+	start := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
+	for _, id := range []string{"missed", "upcoming", "live", "late"} {
+		a.saveHistory(id, "h", "[]", start, 0)
+	}
+	a.saveHistory("estimated", "h", "[]", start, 2*time.Hour)
+	a.saveHistory("exact", "h", "[]", start, 2*time.Hour)
+	a.store.db.Exec("UPDATE history SET live_at = start_at, ended_at = start_at + 90000 WHERE video_id = 'late'")
+	save := func(id string, started, length int64) {
+		ended := int64(0)
+		if length > 0 {
+			ended = started + length
+		}
+		a.store.db.Exec("INSERT INTO exact_times VALUES (?, ?, ?, 1)", id, started, ended)
+	}
+	save("missed", start.Unix(), 3600)
+	save("live", start.Unix(), 0)
+	save("exact", start.Unix(), 5000)
+	save("estimated", 0, 0) // 動画がなくなった
+	found, err := a.store.Broadcasts(t.Context(), start, start.Add(time.Second))
+	got := map[string]time.Duration{}
+	for _, b := range found {
+		got[b.VideoID] = b.Length
+	}
+	check(t, err == nil && maps.Equal(got, map[string]time.Duration{
+		"missed": time.Hour, "live": 0, "late": 0, "estimated": 2 * time.Hour, "exact": 5000 * time.Second}), fmt.Sprint(got, err))
 }

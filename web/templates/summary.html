@@ -22,7 +22,7 @@
   <div><dt>ほかの人の配信に出演</dt><dd>{{if .Guest}}<a class="link" href="/stats/details?member={{$.Member.ChannelID}}&amp;year={{$.Year}}{{with $.AlsoIDs}}&amp;also={{.}}{{end}}&amp;show=guest">{{comma .Guest}}<small>回</small></a>{{else}}0<small>回</small>{{end}}</dd></div>
   <div><dt>公式チャンネルに出演</dt><dd>{{if .Official}}<a class="link" href="/stats/details?member={{$.Member.ChannelID}}&amp;year={{$.Year}}{{with $.AlsoIDs}}&amp;also={{.}}{{end}}&amp;show=official">{{comma .Official}}<small>回</small></a>{{else}}0<small>回</small>{{end}}</dd></div>
 </dl>
-{{if gt .Streams .Timed}}<p class="hint -mt-3 mb-6">{{if .Timed}}配信した時間は、終わった時刻が分かる{{.Timed}}回分の合計です。{{else}}配信した時間は、終わった時刻が分かる配信だけを数えます。{{end}}配信中のものと、終わった時に記録が止まっていたものは入りません。</p>{{end}}
+{{if gt .Streams .Timed}}<p class="hint -mt-3 mb-6">{{if .Timed}}配信した時間は、終わった時刻が分かる{{.Timed}}回分の合計です。配信中のものは入りません。{{else}}配信した時間は、配信が終わってから数えます。{{end}}</p>{{end}}
 <div class="grid items-start gap-6 lg:grid-cols-[1fr_20rem]">
 <section class="card min-w-0">
   <div class="card-header"><div><h2>よく配信する曜日と時間帯</h2><p class="hint">{{if .Busiest}}{{.Busiest}}に始まる配信が、いちばん多いです。{{else}}配信が始まった時刻を、3時間ごとに数えています。{{end}}</p></div></div>

@@ -19,8 +19,6 @@ import (
 const (
 	bandHours     = 3 // 時間帯の区切り
 	shownPartners = 5
-	// 配信中と終了の確認がこれより離れていたら、いつ終わったか分からないので配信時間に入れない
-	endGap = time.Hour
 )
 
 type summaryPage struct {
@@ -295,10 +293,9 @@ func (s *Server) summarize(channelID string, broadcasts []broadcast) *summary {
 		for _, mark := range (Stream{Title: b.Title}).Marks() {
 			kinds[mark.Label]++
 		}
-		if !b.Ended.IsZero() && b.Ended.Sub(b.Live) <= endGap {
-			// 終わったのは2つの確認の間なので、真ん中とみなす
+		if b.Length > 0 {
 			v.Timed++
-			v.Length += b.Live.Add(b.Ended.Sub(b.Live) / 2).Sub(b.Start)
+			v.Length += b.Length
 		}
 	}
 	v.Days = len(days)

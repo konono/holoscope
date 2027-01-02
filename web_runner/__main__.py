@@ -61,12 +61,23 @@ class Runner:
         with self.locks_kept(), ThreadPoolExecutor(self.threads) as self.notifications, \
                 ThreadPoolExecutor(self.threads) as users:
             counts = Counter(users.map(self.sync, self.store.oldest_first(user_ids)))
-        self.store.clean(int(self.env.get('YOUTUBE_STATS_DAYS') or 29))
+        stats_days = int(self.env.get('YOUTUBE_STATS_DAYS') or 29)
+        self.store.clean(stats_days)
         self.source.save()
+        if self.fresh:
+            # この回に取得した結果で、消した行を戻さないように、保存した後に取り直す
+            self.refresh_times(stats_days)
         log.info(f'results: {dict(counts)}, YouTube quota used today: {self.source.quota.used}')
         self.report_health()
         if self.fresh:
             self.record_history()
+
+    def refresh_times(self, stats_days):
+        try:
+            self.source.refresh_times(stats_days)
+        except Exception as e:
+            # 期限まで余裕があるので、次の回に任せる
+            log.warning(f'could not refresh the recorded times: {type(e).__name__}')
 
     def record_history(self):
         try:

@@ -21,12 +21,12 @@ const collabGap = 30 * time.Minute
 
 // broadcast は、記録した1件の配信
 type broadcast struct {
-	VideoID     string
-	Title       string
-	Host        string   // ホロジュールでの名前
-	Guests      []string // 同上
-	Start       time.Time
-	Live, Ended time.Time // 配信中だと最後に確認した時刻と、終了を確認した時刻
+	VideoID string
+	Title   string
+	Host    string   // ホロジュールでの名前
+	Guests  []string // 同上
+	Start   time.Time
+	Length  time.Duration // YouTube での時刻を優先し、なければ見立て。分からなければ0
 }
 
 func (b broadcast) cast() []string { return append([]string{b.Host}, b.Guests...) }
@@ -39,8 +39,9 @@ func (s *Store) Broadcasts(ctx context.Context, from, until time.Time, names ...
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT video_id, title, host, collab, start_at, live_at, ended_at FROM history
-		WHERE start_at >= ?1 AND start_at < ?2 AND live_at > 0 AND (?4 = 0
+		SELECT video_id, title, host, collab, start_at, iif(exact_times.length > 0, exact_times.length, history.length)
+		FROM history LEFT JOIN exact_times USING (video_id)
+		WHERE start_at >= ?1 AND start_at < ?2 AND (live_at > 0 OR started_at > 0) AND (?4 = 0
 			OR host IN (SELECT value FROM json_each(?3))
 			OR EXISTS (SELECT 1 FROM json_each(collab) WHERE value IN (SELECT value FROM json_each(?3))))
 		ORDER BY start_at, video_id`, from.Unix(), until.Unix(), string(only), len(names))
@@ -52,17 +53,15 @@ func (s *Store) Broadcasts(ctx context.Context, from, until time.Time, names ...
 	for rows.Next() {
 		var b broadcast
 		var guests []byte
-		var start, live, ended int64
-		if err := rows.Scan(&b.VideoID, &b.Title, &b.Host, &guests, &start, &live, &ended); err != nil {
+		var start, length int64
+		if err := rows.Scan(&b.VideoID, &b.Title, &b.Host, &guests, &start, &length); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(guests, &b.Guests); err != nil {
 			return nil, err
 		}
-		b.Start, b.Live = time.Unix(start, 0).In(jst), time.Unix(live, 0)
-		if ended > 0 {
-			b.Ended = time.Unix(ended, 0)
-		}
+		b.Start = time.Unix(start, 0).In(jst)
+		b.Length = time.Duration(length) * time.Second
 		found = append(found, b)
 	}
 	return found, rows.Err()

@@ -174,6 +174,26 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN streams_at INTEGER NOT NULL DEFAULT 0;
 	UPDATE users SET streams_at = synced_at WHERE sync_status IN ('ok', 'partial');
 	DELETE FROM streams WHERE user_id IN (SELECT id FROM users WHERE streams_at = 0);`,
+	// scheduled_at は、予定だった時にホロジュールにあった開始時刻。分からなければ0。
+	// finished_at は終了の見立てで、配信中と終了の確認の真ん中。確認が1時間より離れていたら、分からないので0。
+	// length は配信時間 (秒) で、分からなければ0。どちらも、ほかの列からいつも自動で決まる。
+	// exact_times は、YouTube での実際の開始と終了の時刻。まだ終わっていなければ ended_at は0、
+	// 動画がなくなっていればどちらも0。ホロジュールには
+	// 終了の時刻がないので、別に持つ。YOUTUBE_STATS_DAYS を過ぎる前に web_runner が取り直し、
+	// 取り直せなければ消す。at は取得した時刻
+	`ALTER TABLE history ADD COLUMN scheduled_at INTEGER NOT NULL DEFAULT 0;
+	UPDATE history SET scheduled_at = start_at WHERE state = 3;
+	ALTER TABLE history ADD COLUMN finished_at INTEGER NOT NULL AS
+		(iif(live_at > 0 AND ended_at > 0 AND ended_at - live_at <= 3600, (live_at + ended_at) / 2, 0));
+	ALTER TABLE history ADD COLUMN length INTEGER NOT NULL AS (max(0, finished_at - start_at));
+	CREATE TABLE exact_times (
+		video_id TEXT PRIMARY KEY,
+		started_at INTEGER NOT NULL,
+		ended_at INTEGER NOT NULL,
+		at INTEGER NOT NULL,
+		length INTEGER NOT NULL AS (max(0, ended_at - started_at))
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX exact_times_at ON exact_times(at);`,
 }
 
 type User struct {
