@@ -76,7 +76,7 @@
 </div>
 {{if and .Sync.Past.Streams .Settings.Favorites (not .Reconnect)}}
 <section class="card">
-  <div class="card-header"><div><h2>最近の配信</h2><p class="hint">昨日と今日の終わった配信です。アーカイブがあれば今からでも見られます。</p></div></div>
+  <div class="card-header"><div><h2>最近の配信</h2><p class="hint">昨日と今日の配信です。始まらなかったものも含みます。アーカイブがあれば今からでも見られます。</p></div></div>
   {{template "streams" .Sync.Past}}
   {{with .Sync.Past.Folded}}<details class="fold"><summary><span>ほか{{.}}件を見る</span><span>閉じる</span></summary></details>{{end}}
   {{if .Sync.Past.More}}<p class="folded hint border-t px-6 py-3">新しい{{len .Sync.Past.Streams}}件だけを出しています。</p>{{end}}

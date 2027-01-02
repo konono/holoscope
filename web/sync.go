@@ -23,6 +23,11 @@ const (
 	shownStreams       = 10
 	// スマホではこの件数だけを出し、残りは折りたたむ
 	unfoldedStreams = 3
+	// 開始予定からこの時間がたっても始まっていなければ、遅れていると表示する。
+	// 手動の同期では最大5分前に取得した結果を使うので、それより長くする
+	delayedAfter = 10 * time.Minute
+	// この時間がたっても始まらなければ、予定ではなく過去の配信として出す
+	givenUpAfter = 3 * time.Hour
 
 	// Google の応答を待つ時間 (トークンの更新と作成で最大30秒) より十分に長くする
 	calendarClaimLifetime = 2 * time.Minute
@@ -35,7 +40,9 @@ type Stream struct {
 	VideoID, Title, ChannelTitle string
 	StartAt                      time.Time
 	StartedAt                    time.Time // 実際に始まった時刻。分からなければゼロ値
-	Live                         bool
+	Live, Ended, Canceled        bool
+	MovedFrom                    time.Time // 変更前の開始予定。変わっていなければゼロ値
+	CheckedAt                    time.Time // 配信の状態を最後に確かめた時刻
 	// Host は配信するチャンネル、Members は出演する推し。この項目ができる前の同期の結果では空になる
 	Host    Member
 	Members []Member
@@ -75,6 +82,34 @@ func (s Stream) Marks() []streamMark {
 		}
 	}
 	return found
+}
+
+type streamState struct{ Label, Class, Note string }
+
+// States は、遅れ、中止、時刻の変更を、理由と一緒に返す
+func (s Stream) States(now time.Time) (states []streamState) {
+	if s.Canceled {
+		return []streamState{{"配信中止", "badge-destructive", "YouTubeの枠が削除されたか、非公開になりました。"}}
+	}
+	if s.Live || s.Ended {
+		return nil
+	}
+	switch {
+	case now.Sub(s.StartAt) >= givenUpAfter:
+		states = append(states, streamState{"始まりませんでした", "", "予定の時刻を過ぎても、配信が始まりませんでした。"})
+	case s.CheckedAt.Sub(s.StartAt) >= delayedAfter:
+		states = append(states, streamState{"遅延中", "badge-warning", s.CheckedAt.In(jst).Format("15:04") + " の時点で、まだ始まっていません。"})
+	case !now.Before(s.StartAt):
+		states = append(states, streamState{"開始を確認中", "", "始まったかどうかは、次のカレンダー同期で分かります。"})
+	}
+	if !s.MovedFrom.IsZero() {
+		from := s.MovedFrom.In(jst).Format("15:04")
+		if s.MovedFrom.In(jst).Format(time.DateOnly) != s.StartAt.In(jst).Format(time.DateOnly) {
+			from = s.MovedFrom.In(jst).Format("1月2日 15:04")
+		}
+		states = append(states, streamState{"時間変更", "badge-warning", from + " から変わりました。"})
+	}
+	return states
 }
 
 func (s Stream) Time() string { return s.StartAt.In(jst).Format("15:04") }
@@ -161,7 +196,7 @@ type SyncState struct {
 	Status   string
 	SyncedAt time.Time
 	Busy     bool
-	// Coming は配信中とこれからの配信、Past は昨日からの終わった配信
+	// Coming は配信中とこれからの配信、Past は昨日からの、終わった配信と始まらなかった配信
 	Coming, Past streamList
 }
 
@@ -170,19 +205,20 @@ func (s SyncState) Next() string { return nextSync(time.Now()).In(jst).Format("1
 
 func (s *Store) SyncState(ctx context.Context, userID int64) (*SyncState, error) {
 	v := &SyncState{}
-	var at int64
-	if err := s.db.QueryRowContext(ctx, "SELECT sync_status, synced_at FROM users WHERE id = ?", userID).
-		Scan(&v.Status, &at); err != nil {
+	var at, checked int64
+	if err := s.db.QueryRowContext(ctx, "SELECT sync_status, synced_at, streams_at FROM users WHERE id = ?", userID).
+		Scan(&v.Status, &at, &checked); err != nil {
 		return nil, err
 	}
 	v.SyncedAt = time.Unix(at, 0)
 	now := time.Now().In(jst)
 	yesterday := time.Date(now.Year(), now.Month(), now.Day()-1, 0, 0, 0, 0, jst)
-	// 終わった配信は実際に始まった時刻で新しい順、ほかは予定の順に並べる
+	// 過去の配信は実際に始まった時刻で新しい順、ほかは予定の順に並べる
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT video_id, title, iif(ended AND started_at > 0, started_at, start_at) AS at, live, host, members, channel, ended, started_at
-		FROM streams WHERE user_id = ? AND (NOT ended OR at >= ?)
-		ORDER BY live DESC, iif(ended, -at, at), video_id`, userID, yesterday.Unix())
+		SELECT video_id, title, iif(ended AND started_at > 0, started_at, start_at) AS at, live, host, members, channel, ended, started_at, moved_from, canceled,
+			ended OR NOT live AND start_at <= iif(canceled, ?2, ?3) AS past
+		FROM streams WHERE user_id = ?1 AND (live OR at >= ?4)
+		ORDER BY live DESC, iif(past, -at, at), video_id`, userID, now.Unix(), now.Add(-givenUpAfter).Unix(), yesterday.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -190,9 +226,10 @@ func (s *Store) SyncState(ctx context.Context, userID int64) (*SyncState, error)
 	for rows.Next() {
 		var stream Stream
 		var members string
-		var ended bool
-		var started int64
-		if err := rows.Scan(&stream.VideoID, &stream.Title, &at, &stream.Live, &stream.Host.ChannelID, &members, &stream.ChannelTitle, &ended, &started); err != nil {
+		var past bool
+		var started, movedFrom int64
+		if err := rows.Scan(&stream.VideoID, &stream.Title, &at, &stream.Live, &stream.Host.ChannelID, &members, &stream.ChannelTitle,
+			&stream.Ended, &started, &movedFrom, &stream.Canceled, &past); err != nil {
 			return nil, err
 		}
 		for _, id := range strings.Fields(members) {
@@ -202,7 +239,11 @@ func (s *Store) SyncState(ctx context.Context, userID int64) (*SyncState, error)
 		if started > 0 {
 			stream.StartedAt = time.Unix(started, 0)
 		}
-		if ended {
+		if movedFrom > 0 {
+			stream.MovedFrom = time.Unix(movedFrom, 0)
+		}
+		stream.CheckedAt = time.Unix(checked, 0)
+		if past {
 			v.Past.add(stream)
 		} else {
 			v.Coming.add(stream)

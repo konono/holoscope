@@ -335,15 +335,49 @@ def test_streams_are_saved_for_the_home_page(world):
 
 
 def test_late_streams_stay_on_the_home_page(world):
-    """予定の時刻に始まっていない自枠とコラボは、始まるまで残す。始まらないままの枠は外す"""
+    """予定の時刻に始まっていない自枠とコラボも残す。何日も始まらない枠は外す"""
     now = arrow.utcnow().floor('second')
     world.add_user(1, OKAYU)
     world.videos = [video(vid(1), OKAYU, now.shift(minutes=-20)),
                     video(vid(2), SUBARU, now.shift(seconds=-3), title=f'with {OKAYU}'),
-                    video(vid(3), OKAYU, now.shift(hours=-4))]
+                    video(vid(3), OKAYU, now.shift(days=-3))]
     world.run(1)
     rows = world.db.execute('SELECT video_id, live, ended FROM streams ORDER BY video_id')
     assert rows.fetchall() == [(vid(1), 0, 0), (vid(2), 0, 0)]
+
+
+def test_changes_before_the_start_are_remembered(world):
+    """開始予定の変更と、枠がなくなったことを、次の同期からも画面に出せるように残す"""
+    now = arrow.utcnow().floor('second')
+    first, second, third = (now.shift(hours=n) for n in (2, 3, 4))
+    world.add_user(1, OKAYU)
+
+    def sync_with(*videos):
+        world.videos = list(videos)
+        world.run(1)
+        return world.db.execute('SELECT video_id, start_at, moved_from, canceled FROM streams'
+                                ' ORDER BY video_id').fetchall()
+    other = video(vid(2), SUBARU, title=f'with {OKAYU}')
+    kept = (vid(2), arrow.get(other['liveStreamingDetails']['scheduledStartTime']).int_timestamp, 0, 0)
+    a, b, c = (t.int_timestamp for t in (first, second, third))
+    assert sync_with(video(vid(1), OKAYU, first), other) == [(vid(1), a, 0, 0), kept]
+    assert sync_with(video(vid(1), OKAYU, second), other) == [(vid(1), b, a, 0), kept]
+    assert sync_with(video(vid(1), OKAYU, second), other) == [(vid(1), b, a, 0), kept]
+    assert sync_with(video(vid(1), OKAYU, third), other) == [(vid(1), c, b, 0), kept]
+    for _ in range(2):
+        assert sync_with(other) == [(vid(1), c, b, 1), kept]
+    # 枠が戻れば、予定に戻す
+    assert sync_with(video(vid(1), OKAYU, third), other) == [(vid(1), c, b, 0), kept]
+    # タイトルから推しの名前がなくなっただけなら、中止ではない
+    other['snippet']['title'] = 'T'
+    assert sync_with(video(vid(1), OKAYU, third), other) == [(vid(1), c, b, 0)]
+    # 取得を止めていて分からない時は、中止とみなさない
+    world.db.execute("UPDATE runner_state SET value = json_set(value, '$.units', 9000) WHERE key = 'quota'")
+    world.age_snapshot(600)
+    world.choose(1, OKAYU, SUBARU)
+    world.videos = []
+    world.run(1, fresh=False)
+    assert world.db.execute('SELECT count(*) FROM streams WHERE canceled').fetchone() == (0,)
 
 
 def test_past_streams_outlive_the_holodule(world):
