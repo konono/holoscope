@@ -641,6 +641,91 @@ def test_numbers_are_kept_for_the_configured_days(world):
     assert 'quota' in dict(left) and 'iewers' not in str(left) and 'subscribers' not in str(left)
 
 
+def test_exact_times_are_refreshed_before_they_expire(world):
+    def rows():
+        return {r[0]: tuple(r[1:]) for r in world.db.execute(
+            'SELECT video_id, started_at, ended_at, at FROM exact_times')}
+
+    def run(days, *users):
+        with patch('web_runner.source.time.time', return_value=now + days * 86400), \
+                patch('web_runner.store.time.time', return_value=now + days * 86400):
+            world.run(*users, resend=False)
+
+    now = int(arrow.get('2027-01-02T12:00:00+00:00').timestamp())
+    began, ended = now - 3600, now + 7200
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), SUBARU, actualStartTime=arrow.get(began).isoformat()),
+                    video(vid(2), OKAYU, actualStartTime=arrow.get(began).isoformat()),
+                    video(vid(3), OKAYU)]  # まだ始まっていない
+    run(0, 1)
+    assert rows() == {vid(1): (began, 0, now), vid(2): (began, 0, now)}
+
+    # 一覧から消えて、利用者もいなくなった後でも、期限の前に取り直す。なくなった動画の時刻は消す
+    world.db.execute('DELETE FROM users')
+    world.videos[0]['liveStreamingDetails']['actualEndTime'] = arrow.get(ended).isoformat()
+    del world.videos[1]
+    run(19)
+    assert rows()[vid(1)][-1] == now
+    run(20)
+    assert rows() == {vid(1): (began, ended, now + 20 * 86400), vid(2): (0, 0, now + 20 * 86400)}
+    assert world.db.execute('SELECT length FROM exact_times ORDER BY video_id').fetchall() == [
+        (ended - began,), (0,)]
+    # 取り直せないまま期限が来たら消す
+    with patch('web_runner.source.SharedYoutube.fetch_videos', side_effect=OSError):
+        run(45)
+        assert rows()
+        run(50)
+    assert not rows()
+
+
+def test_refreshing_does_not_bring_back_deleted_videos(world):
+    """同期の途中で動画がなくなっても、古い結果と新しい結果が食い違わない"""
+    now = int(time.time())
+    old = now - 20 * 86400
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU, actualStartTime=arrow.get(now - 3600).isoformat())]
+    world.db.executemany('INSERT INTO exact_times VALUES (?, 1, 2, ?)', [(vid(1), old), (vid(2), old)])
+    asked = []
+
+    def gone(_, video_ids):
+        asked.extend(video_ids)
+        return []
+
+    with patch('web_runner.source.SharedYoutube.fetch_videos', gone):
+        world.run(1)
+    # この回に取得できた動画は取り直さず、取り直してもなかった動画の時刻は消えたままになる
+    assert asked == [vid(2)]
+    assert [(r[0], r[1]) for r in world.db.execute('SELECT video_id, started_at FROM exact_times')] == [
+        (vid(1), now - 3600), (vid(2), 0)]
+
+
+def test_late_answers_do_not_bring_back_deleted_videos(world):
+    def store():
+        return Store(world.path, base64.b64encode(KEY).decode(), lambda _: True)
+
+    def times():
+        return [tuple(r) for r in world.db.execute('SELECT started_at, ended_at, at FROM exact_times')]
+    slow, fast = store(), store()
+    slow.save_times(100, [(vid(1), 10, 20)])
+    fast.save_times(300, [], {vid(1)})
+    for late in (200, 300):  # 別のプロセスが、なくなる前に取得した結果
+        slow.save_times(late, [(vid(1), 10, 20)])
+    assert times() == [(0, 0, 300)] and fast.old_times(1000, 10) == []
+    slow.save_times(400, [(vid(1), 10, 20)])  # また公開された
+    assert times() == [(10, 20, 400)]
+
+
+def test_scheduled_time_is_kept_without_limit(world):
+    store = Store(world.path, base64.b64encode(KEY).decode(), lambda _: True)
+    for at, start, state in ((100, 1000, 3), (200, 1200, 3), (1300, 1234, 2), (2200, 1234, 1)):
+        store.save_history([(vid(1), 'h', 't', ['g'], start, state)], at)
+    store.save_history([(vid(2), 'h', 't', [], 1234, 2)], 1300)  # 予定を見ていない
+    store.clean(1)
+    assert [tuple(r) for r in world.db.execute(
+        'SELECT scheduled_at, start_at, finished_at, length FROM history ORDER BY video_id')] == [
+            (1200, 1234, 1750, 516), (0, 1234, 0, 0)]
+
+
 def test_data_that_is_no_longer_updated_is_deleted(world):
     def left():
         return [world.db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in (

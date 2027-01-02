@@ -13,13 +13,20 @@ var holoduleNames = map[string]string{
 	"ラプラス": "ラプラス・ダークネス",
 }
 
+// 個人ではなく、公式が配信するチャンネルの、ホロジュールでの名前
+var officialHosts = []string{"ホロライブ", "holo EN", "ホロドリ", "holoANroom", "HOLOSTARSEN", "ReGLOSS", "FLOW GLOW", "アソビ★まわり隊！"}
+
+// 同じ相手との、別々の枠での開始がこれより近ければ、同じコラボとみなす
+const collabGap = 30 * time.Minute
+
 // broadcast は、記録した1件の配信
 type broadcast struct {
-	Title       string
-	Host        string   // ホロジュールでの名前
-	Guests      []string // 同上
-	Start       time.Time
-	Live, Ended time.Time // 配信中だと最後に確認した時刻と、終了を確認した時刻
+	VideoID string
+	Title   string
+	Host    string   // ホロジュールでの名前
+	Guests  []string // 同上
+	Start   time.Time
+	Length  time.Duration // YouTube での時刻を優先し、なければ見立て。分からなければ0
 }
 
 func (b broadcast) cast() []string { return append([]string{b.Host}, b.Guests...) }
@@ -32,8 +39,9 @@ func (s *Store) Broadcasts(ctx context.Context, from, until time.Time, names ...
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT title, host, collab, start_at, live_at, ended_at FROM history
-		WHERE start_at >= ?1 AND start_at < ?2 AND live_at > 0 AND (?4 = 0
+		SELECT video_id, title, host, collab, start_at, iif(exact_times.length > 0, exact_times.length, history.length)
+		FROM history LEFT JOIN exact_times USING (video_id)
+		WHERE start_at >= ?1 AND start_at < ?2 AND (live_at > 0 OR started_at > 0) AND (?4 = 0
 			OR host IN (SELECT value FROM json_each(?3))
 			OR EXISTS (SELECT 1 FROM json_each(collab) WHERE value IN (SELECT value FROM json_each(?3))))
 		ORDER BY start_at, video_id`, from.Unix(), until.Unix(), string(only), len(names))
@@ -45,17 +53,15 @@ func (s *Store) Broadcasts(ctx context.Context, from, until time.Time, names ...
 	for rows.Next() {
 		var b broadcast
 		var guests []byte
-		var start, live, ended int64
-		if err := rows.Scan(&b.Title, &b.Host, &guests, &start, &live, &ended); err != nil {
+		var start, length int64
+		if err := rows.Scan(&b.VideoID, &b.Title, &b.Host, &guests, &start, &length); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(guests, &b.Guests); err != nil {
 			return nil, err
 		}
-		b.Start, b.Live = time.Unix(start, 0).In(jst), time.Unix(live, 0)
-		if ended > 0 {
-			b.Ended = time.Unix(ended, 0)
-		}
+		b.Start = time.Unix(start, 0).In(jst)
+		b.Length = time.Duration(length) * time.Second
 		found = append(found, b)
 	}
 	return found, rows.Err()
@@ -74,6 +80,14 @@ func (s *Server) scheduleID(name string) string {
 	return ""
 }
 
+// memberName は、ホロジュールでの名前を、表記の違いをそろえて返す
+func (s *Server) memberName(name string) string {
+	if id := s.scheduleID(name); id != "" {
+		return s.names[id]
+	}
+	return name
+}
+
 // scheduleNames は、メンバーのホロジュールでの名前を返す
 func (s *Server) scheduleNames(channelID string) []string {
 	names := []string{s.names[channelID]}
@@ -85,28 +99,40 @@ func (s *Server) scheduleNames(channelID string) []string {
 	return names
 }
 
-// partners は、member と一緒に配信した人の名前と回数を返す。
-// 同じコラボを両方の枠で配信することがあるため、同じ日のものは1回と数える
-func (s *Server) partners(broadcasts []broadcast, member string) map[string]int {
-	days := map[string]map[string]bool{}
+func (b broadcast) Day() string   { return b.Start.Format("1/2") }
+func (b broadcast) Clock() string { return b.Start.Format("15:04") }
+
+// official は、公式チャンネルの配信なら true を返す。公式の企画で一緒に出るのは、仲の良さとは別に数える
+func (b broadcast) official() bool { return slices.Contains(officialHosts, b.Host) }
+
+// collabs は、member と一緒に配信した人の名前から、コラボの一覧を古い順に返す。1つのコラボは、それを配信した枠を1つ以上持つ。
+// official で、公式チャンネルでの共演と、それ以外のどちらを調べるかを選ぶ。broadcasts は古い順に渡す
+func (s *Server) collabs(broadcasts []broadcast, member string, official bool) map[string][][]broadcast {
+	found := map[string][][]broadcast{}
 	for _, b := range broadcasts {
 		cast := b.cast()
-		if len(cast) < 2 || !slices.ContainsFunc(cast, func(name string) bool { return s.scheduleID(name) == member }) {
+		if b.official() != official || !slices.ContainsFunc(cast, func(name string) bool { return s.scheduleID(name) == member }) {
 			continue
 		}
 		for _, name := range cast {
-			if s.scheduleID(name) == member {
+			if s.scheduleID(name) == member || slices.Contains(officialHosts, name) {
 				continue
 			}
-			if days[name] == nil {
-				days[name] = map[string]bool{}
+			name = s.memberName(name)
+			all := found[name]
+			if last := len(all) - 1; last >= 0 && s.sameCollab(all[last], b) {
+				all[last] = append(all[last], b)
+			} else {
+				found[name] = append(all, []broadcast{b})
 			}
-			days[name][b.Start.Format(time.DateOnly)] = true
 		}
 	}
-	counts := map[string]int{}
-	for name, on := range days {
-		counts[name] = len(on)
-	}
-	return counts
+	return found
+}
+
+// sameCollab は、b が、別々の枠でほぼ同時に配信した同じコラボなら true を返す
+func (s *Server) sameCollab(collab []broadcast, b broadcast) bool {
+	return b.Start.Sub(collab[0].Start) <= collabGap && !slices.ContainsFunc(collab, func(other broadcast) bool {
+		return s.memberName(other.Host) == s.memberName(b.Host)
+	})
 }

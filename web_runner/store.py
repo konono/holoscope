@@ -263,6 +263,7 @@ class Store:
         self.db.execute('DELETE FROM soon_sent WHERE start_at < ?', (now - 86400,))
         self.db.execute('DELETE FROM viewers WHERE at < ?', (oldest,))
         self.db.execute('DELETE FROM subscribers WHERE at < ?', (oldest,))
+        self.db.execute('DELETE FROM exact_times WHERE at < ?', (oldest,))
         self.db.execute('DELETE FROM sessions WHERE expires_at <= ?', (now,))
         # 利用を止めた人や、失敗が続く人の分は、同期では入れ替わらない
         self.db.execute('DELETE FROM streams WHERE user_id IN (SELECT id FROM users WHERE streams_at < ?)',
@@ -271,6 +272,34 @@ class Store:
         # 直近の取得結果にも同じ数が入っている。使うのは1時間までなので、新しく取得しない間も残さない
         self.db.execute("DELETE FROM runner_state WHERE key IN ('snapshot', 'catalog')"
                         " AND json_extract(value, '$.fetched_at') < ?", (now - 86400,))
+
+    @locked
+    def save_times(self, at, times, gone=()):
+        """YouTube での開始と終了の時刻を記録する
+
+        gone は、YouTube からなくなった動画。同時に動く別のプロセスが、後から古い結果で戻さないように、
+        時刻だけを消し、なくなったと確認した時刻を期限まで残す
+        """
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            self.db.executemany(
+                'INSERT INTO exact_times (video_id, started_at, ended_at, at) VALUES (?, ?, ?, ?)'
+                ' ON CONFLICT DO UPDATE SET started_at = excluded.started_at,'
+                ' ended_at = excluded.ended_at, at = excluded.at WHERE excluded.at > at',
+                [(*row, at) for row in times])
+            self.db.executemany('UPDATE exact_times SET started_at = 0, ended_at = 0, at = ?1'
+                                ' WHERE video_id = ?2 AND at < ?1', [(at, i) for i in gone])
+            self.db.execute('COMMIT')
+        except BaseException:
+            self.db.execute('ROLLBACK')
+            raise
+
+    @locked
+    def old_times(self, before, limit):
+        """before より前に時刻を取得したきりの動画を、古い順に返す"""
+        return [r['video_id'] for r in self.db.execute(
+            'SELECT video_id FROM exact_times WHERE at < ? AND started_at > 0 ORDER BY at LIMIT ?',
+            (before, limit))]
 
     @locked
     def save_numbers(self, at, viewers, subscribers):
@@ -300,10 +329,12 @@ class Store:
         self.db.execute('BEGIN IMMEDIATE')
         try:
             self.db.executemany("""
-                INSERT INTO history (video_id, host, title, collab, start_at, state, live_at, seen_at)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, iif(?6 = 2, ?7, 0), ?7)
+                INSERT INTO history
+                    (video_id, host, title, collab, start_at, state, live_at, seen_at, scheduled_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, iif(?6 = 2, ?7, 0), ?7, iif(?6 = 3, ?5, 0))
                 ON CONFLICT DO UPDATE SET host = excluded.host, title = excluded.title,
                     collab = excluded.collab, start_at = excluded.start_at, state = excluded.state,
+                    scheduled_at = iif(excluded.state = 3, excluded.start_at, scheduled_at),
                     seen_at = excluded.seen_at, live_at = max(live_at, excluded.live_at),
                     ended_at = CASE WHEN excluded.state <> 1 THEN 0
                         WHEN live_at > 0 AND ended_at = 0 THEN ?7 ELSE ended_at END

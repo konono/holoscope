@@ -66,9 +66,9 @@ func (s *Server) recommend(streams []catalogStream, favorites []Member, broadcas
 	var ids []string
 	for _, m := range favorites {
 		ids = append(ids, m.ChannelID)
-		for name, count := range s.partners(broadcasts, m.ChannelID) {
-			if id := s.scheduleID(name); id != "" && count > closest[id].count {
-				closest[id] = partner{m.Name, count}
+		for name, collabs := range s.collabs(broadcasts, m.ChannelID, false) {
+			if id := s.scheduleID(name); id != "" && len(collabs) > closest[id].count {
+				closest[id] = partner{m.Name, len(collabs)}
 			}
 		}
 	}

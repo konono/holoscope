@@ -194,17 +194,18 @@ func TestBackupsLeaveOutNumbersThatExpireSoon(t *testing.T) {
 		var states string
 		saved.db.QueryRow("SELECT group_concat(key) FROM runner_state").Scan(&states)
 		check(t, states == "quota", "the last results also contain numbers: "+states)
-		saved.db.QueryRow("SELECT (SELECT count(*) FROM viewers) + (SELECT count(*) FROM subscribers)").Scan(&n)
+		saved.db.QueryRow("SELECT (SELECT count(*) FROM viewers) + (SELECT count(*) FROM subscribers) + (SELECT count(*) FROM exact_times)").Scan(&n)
 		return n
 	}
 	for _, days := range []int{1, 21, 23} {
 		at := now.AddDate(0, 0, -days).Unix()
 		a.store.db.Exec("INSERT INTO viewers VALUES ('v', ?, 'UC', 1)", at)
 		a.store.db.Exec("INSERT INTO subscribers VALUES ('UC', ?, ?, 1)", days, at)
+		a.store.db.Exec("INSERT INTO exact_times VALUES (?, 1, 0, ?)", days, at)
 	}
 	a.store.db.Exec("INSERT OR REPLACE INTO runner_state VALUES ('quota', '{}'), ('snapshot', '{}'), ('catalog', '{}')")
-	check(t, left(29) == 4, "a backup is kept for 7 days, so 22-day-old numbers would become too old")
-	check(t, left(100) == 6 && left(5) == 0, "the setting should be respected")
+	check(t, left(29) == 6, "a backup is kept for 7 days, so 22-day-old numbers would become too old")
+	check(t, left(100) == 9 && left(5) == 0, "the setting should be respected")
 	check(t, a.count("viewers") == 3, "the database itself must not change")
 }
 

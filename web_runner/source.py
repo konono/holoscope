@@ -19,6 +19,8 @@ REUSE_SECONDS = 5 * 60
 MANUAL_LIMIT = 5000
 # 取得を止めている時に、代わりに使ってよい結果の古さ
 STALE_SECONDS = 60 * 60
+# 記録した時刻を1回の同期で取り直す上限 (1つで CHUNK 件)
+REFRESH_CHUNKS = 10
 VIDEO_KEYS = ('title', 'description', 'channelId', 'channelTitle', 'liveBroadcastContent')
 
 
@@ -28,6 +30,14 @@ def viewer_count(video):
     if 'actualStartTime' not in times or 'actualEndTime' in times or times.get('concurrentViewers') is None:
         return None
     return int(times['concurrentViewers'])
+
+
+def exact_times(videos):
+    """始まった配信の、動画の ID、開始の時刻、終了の時刻を返す。終わっていなければ、終了の時刻は0"""
+    for event in (LiveEvent(video, None, []) for video in videos if video):
+        if event.actual_start_time:
+            ended = event.actual_end_time
+            yield event.id, int(event.actual_start_time.timestamp()), int(ended.timestamp()) if ended else 0
 
 
 class LimitReached(Exception):
@@ -82,6 +92,11 @@ class SharedYoutube(YoutubeUtils):
         if 'liveStreamingDetails' in video:
             slim['liveStreamingDetails'] = video['liveStreamingDetails']
         return slim
+
+    def fetch_videos(self, video_ids):
+        """前に取得した結果を使わずに取り直す。1回に CHUNK 件まで"""
+        self.quota.spend(1)
+        return super().get_live_events(video_ids)
 
     def _cached(self, cache, ids, fetch, slim):
         ids = list(dict.fromkeys(ids))
@@ -144,6 +159,16 @@ class Source:
             self.store.save_state('catalog', {
                 'fetched_at': int(self.fetched_at), 'streams': self._catalog()})
             self._save_numbers()
+            self.store.save_times(int(self.fetched_at), exact_times(self.youtube.videos.values()))
+
+    def refresh_times(self, stats_days):
+        """記録した時刻を、保存できる期限が来る前に取り直す。YouTube からなくなったものは、時刻を消す"""
+        now = int(time.time())
+        ids = self.store.old_times(now - stats_days * 86400 * 2 // 3, REFRESH_CHUNKS * CHUNK)
+        for start in range(0, len(ids), CHUNK):
+            chunk = ids[start:start + CHUNK]
+            times = list(exact_times(self.youtube.fetch_videos(chunk)))
+            self.store.save_times(now, times, set(chunk) - {row[0] for row in times})
 
     def _save_numbers(self):
         """視聴中の人数と登録者数を記録する。どちらも、公開していないチャンネルでは取得できない"""

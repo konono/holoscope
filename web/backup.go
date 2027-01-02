@@ -105,7 +105,7 @@ func (s *Store) backup(ctx context.Context, path string) error {
 	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", partial); err != nil {
 		return err
 	}
-	// 視聴中の人数と登録者数は保存できる期間が決まっているので、写しを消す前に期限が来るものは入れない。
+	// YouTube から取得したものは保存できる期間が決まっているので、写しを消す前に期限が来るものは入れない。
 	// 同じ数を含む直近の取得結果は、戻しても古くて使えない
 	db, err := sql.Open("sqlite", partial)
 	if err != nil {
@@ -116,6 +116,7 @@ func (s *Store) backup(ctx context.Context, path string) error {
 		PRAGMA secure_delete = ON;
 		DELETE FROM runner_state WHERE key IN ('snapshot', 'catalog');
 		DELETE FROM viewers WHERE at < ?1;
+		DELETE FROM exact_times WHERE at < ?1;
 		DELETE FROM subscribers WHERE at < ?1`, numbersLimit); err != nil {
 		return err
 	}

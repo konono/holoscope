@@ -11,7 +11,7 @@ func (a *app) saveHistory(id, host, guests string, start time.Time, length time.
 	if length > 0 {
 		live, ended = start.Add(length).Unix(), start.Add(length).Unix()
 	}
-	if _, err := a.store.db.Exec("INSERT INTO history VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0)", id, host, "T-"+id, guests, start.Unix(), live, ended); err != nil {
+	if _, err := a.store.db.Exec("INSERT INTO history VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0, 0)", id, host, "T-"+id, guests, start.Unix(), live, ended); err != nil {
 		a.t.Fatal(err)
 	}
 }
