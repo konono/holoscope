@@ -163,3 +163,12 @@ func TestLegalPages(t *testing.T) {
 	_, body = b.do("GET", "/policy", nil)
 	check(t, strings.Contains(body, `href="mailto:help@example.com"`), body)
 }
+
+func TestScheduledSyncRunsWithoutUsers(t *testing.T) {
+	a := newApp(t)
+	calls := a.fakeSync("ok")
+	a.server.runner.runScheduled(t.Context())
+	check(t, len(*calls) == 1 && len((*calls)[0]) == 0, "every broadcast must be recorded even if nobody needs a sync")
+	a.server.runner.runPending(t.Context())
+	check(t, len(*calls) == 1, "a manual sync without users should do nothing")
+}

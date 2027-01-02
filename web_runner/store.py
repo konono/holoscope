@@ -258,6 +258,31 @@ class Store:
         self.db.execute('DELETE FROM soon_sent WHERE start_at < ?', (int(time.time()) - 86400,))
 
     @locked
+    def save_history(self, videos, seen_at):
+        """全員分の配信を記録する。一覧から消えたものは、最後に見た時のまま残す
+
+        seen_at は一覧を取得した時刻。古い一覧が後から届いても新しい記録を上書きしないよう、
+        同じ秒のものも使わない。見送った変化は、次の回で記録する
+        """
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            self.db.executemany("""
+                INSERT INTO history (video_id, host, title, collab, start_at, state, live_at, seen_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, iif(?6 = 2, ?7, 0), ?7)
+                ON CONFLICT DO UPDATE SET host = excluded.host, title = excluded.title,
+                    collab = excluded.collab, start_at = excluded.start_at, state = excluded.state,
+                    seen_at = excluded.seen_at, live_at = max(live_at, excluded.live_at),
+                    ended_at = CASE WHEN excluded.state <> 1 THEN 0
+                        WHEN live_at > 0 AND ended_at = 0 THEN ?7 ELSE ended_at END
+                WHERE excluded.seen_at > seen_at""",
+                [(video_id, host, title, json.dumps(collab, ensure_ascii=False), start_at, state, seen_at)
+                 for video_id, host, title, collab, start_at, state in videos])
+            self.db.execute('COMMIT')
+        except BaseException:
+            self.db.execute('ROLLBACK')
+            raise
+
+    @locked
     def tracked_video_ids(self):
         """全員の画面に出ている配信を返す"""
         return [r['video_id'] for r in self.db.execute('SELECT DISTINCT video_id FROM streams')]

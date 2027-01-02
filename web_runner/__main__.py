@@ -21,6 +21,7 @@ from googleapiclient.errors import HttpError
 from holoscope.health import find_problem
 from holoscope.members import load_members
 
+from . import history
 from .notify import SEPARATOR, combine, send
 from .pace import Limiter
 from .source import Source
@@ -64,6 +65,15 @@ class Runner:
         self.source.save()
         log.info(f'results: {dict(counts)}, YouTube quota used today: {self.source.quota.used}')
         self.report_health()
+        if self.fresh:
+            self.record_history()
+
+    def record_history(self):
+        try:
+            log.info(f'recorded {history.record(self.store)} broadcasts')
+        except Exception as e:
+            # 記録できなくても、同期は成功とする。次の回で取り直す
+            log.error(f'could not record the broadcasts: {describe(e)}')
 
     def resend(self):
         """送れなかった「もうすぐ開始」の通知を送り直す"""

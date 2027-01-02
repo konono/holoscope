@@ -135,6 +135,22 @@ var migrations = []string{
 	ALTER TABLE users DROP COLUMN notify_changed;
 	ALTER TABLE users DROP COLUMN notify_started;
 	ALTER TABLE users DROP COLUMN notify_soon;`,
+	// 全員分の配信の記録。YouTube API の結果は長く保存できないため、ホロジュールの情報だけを入れる。
+	// host と collab (JSON の配列) はホロジュールでの名前、start_at は始まっていれば実際の時刻。
+	// state は 1=終了か動画、2=配信中、3=予定。live_at は配信中だと最後に確認した時刻、
+	// ended_at はその後に終了を確認した時刻で、確認できていなければ0。seen_at は一覧を取得した時刻
+	`CREATE TABLE history (
+		video_id TEXT PRIMARY KEY,
+		host TEXT NOT NULL,
+		title TEXT NOT NULL,
+		collab TEXT NOT NULL,
+		start_at INTEGER NOT NULL,
+		state INTEGER NOT NULL,
+		live_at INTEGER NOT NULL DEFAULT 0,
+		ended_at INTEGER NOT NULL DEFAULT 0,
+		seen_at INTEGER NOT NULL
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX history_start_at ON history(start_at);`,
 }
 
 type User struct {
