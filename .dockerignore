@@ -5,6 +5,8 @@
 !holoscope
 !web_runner
 !web
+!deploy_scripts/web/podman
+!deploy_scripts/web/holoscope.env.example
 web/.env
 web/data
 **/*_test.go

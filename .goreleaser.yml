@@ -1,0 +1,22 @@
+# GitHub Releases で配布する holoscopectl を作る。公開は .github/workflows/ci.yml で行う
+version: 2
+
+project_name: holoscopectl
+
+builds:
+  - dir: web
+    main: ./cmd/holoscopectl
+    binary: holoscopectl
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE*]
+
+checksum:
+  name_template: checksums.txt

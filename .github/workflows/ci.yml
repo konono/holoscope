@@ -22,9 +22,20 @@ jobs:
       - run: mise run test
       - run: mise run web-css-check
       - run: mise run web-test
+      - name: Check that holoscopectl can be released
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: release --snapshot --clean
+      - run: |
+          cd dist && sha256sum -c checksums.txt && ls holoscopectl_linux_arm64.tar.gz
+          tar xzf holoscopectl_linux_amd64.tar.gz holoscopectl && ./holoscopectl version
 
   container:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,3 +53,94 @@ jobs:
         run: |
           docker build --target ctl -o ctl .
           ctl/holoscopectl --help
+
+  # main に feat: か fix: の commit が入ると、リリース用の PR を作る。その PR をマージするとリリースする。
+  # リリースは下書きで作り、すべてがそろった後に publish で公開する。途中で失敗したら、失敗したジョブを再実行する
+  release-please:
+    needs: [test, container]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: release
+        with:
+          token: ${{ github.token }}
+
+  holoscopectl:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: release --clean --skip=publish
+      - run: gh release upload "$TAG" dist/*.tar.gz dist/checksums.txt --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+
+  # 本番と同じ CPU の上でビルドし、動くことを確かめてから公開する
+  image:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.release-please.outputs.version }}
+      IMAGE: ghcr.io/konono/holoscope:${{ needs.release-please.outputs.version }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+      # 1つのタグにまとめられるよう、ビルドの記録を付けない
+      - run: docker build --provenance=false --build-arg VERSION="$VERSION" -t "$IMAGE" .
+      - run: ENGINE=docker tests/container_smoke.sh "$IMAGE"
+      - run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: docker push "$IMAGE"
+
+  publish:
+    needs: [release-please, holoscopectl, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release-please.outputs.tag }}
+      IMAGE: ghcr.io/konono/holoscope:${{ needs.release-please.outputs.version }}
+    steps:
+      - run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: docker buildx imagetools create -t "$IMAGE" "$IMAGE-amd64" "$IMAGE-arm64"
+      - run: gh release edit "$TAG" --draft=false --latest

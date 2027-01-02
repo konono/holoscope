@@ -105,9 +105,6 @@ func fakePodman(home string, args []string) error {
 			return err
 		}
 		title := strings.TrimSpace(string(out))
-		if i := slices.Index(args, "-o"); i > 0 {
-			return os.WriteFile(filepath.Join(args[i+1], "holoscopectl"), []byte("ctl "+title), 0o755)
-		}
 		if exists(filepath.Join(last, "crash")) {
 			title += " crash"
 		}

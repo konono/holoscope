@@ -33,6 +33,7 @@ const (
 type server struct {
 	home, repo, settings, units, backups string
 	self                                 string // 更新する時に置き換える、このプログラムの場所
+	version, release                     string // このプログラムのバージョンと、最新のリリースを調べる URL
 	program                              string // DB を扱う時に動かすプログラム。ふだんは self と同じ
 	work                                 string // 一時ファイルを置く場所
 	keepWork                             bool   // 元に戻せなかった時は、直前のデータを残す
@@ -41,7 +42,7 @@ type server struct {
 
 func newServer(home, self string, log io.Writer) *server {
 	// holoscope.container などが %h/.config を参照するため、XDG_CONFIG_HOME には従わない
-	return &server{home: home, self: self, program: self, log: log,
+	return &server{home: home, self: self, program: self, log: log, version: currentVersion, release: latestRelease,
 		repo:     filepath.Join(home, "gitrepo", "holoscope"),
 		settings: filepath.Join(home, ".config", "holoscope"),
 		units:    filepath.Join(home, ".config", "containers", "systemd"),
@@ -234,39 +235,16 @@ func (s *server) build(ctx context.Context) error {
 }
 
 // checkoutAndBuild は、ソースを target に切り替えてビルドする。失敗したらソースを old に戻す。アプリはまだ止めない
-func (s *server) checkoutAndBuild(ctx context.Context, old, target string, more func(context.Context) error) error {
+func (s *server) checkoutAndBuild(ctx context.Context, old, target string) error {
 	_, err := s.git(ctx, "reset", "-q", "--keep", target)
 	if err == nil {
 		err = s.build(ctx)
-	}
-	if err == nil && more != nil {
-		err = more(ctx)
 	}
 	if err != nil {
 		_, back := s.git(context.WithoutCancel(ctx), "reset", "-q", "--keep", old)
 		return errors.Join(err, back)
 	}
 	return nil
-}
-
-// buildSelf は、新しい holoscopectl を作っておく
-func (s *server) buildSelf(ctx context.Context) error {
-	_, err := s.output(ctx, "podman", "build", "--target", "ctl", "-o", s.work, s.repo)
-	return err
-}
-
-func (s *server) replaceSelf() error {
-	body, err := os.ReadFile(filepath.Join(s.work, "holoscopectl"))
-	if err != nil {
-		return err
-	}
-	// 実行中のファイルには書き込めないので、新しいファイルで置き換える
-	next := s.self + ".new"
-	defer os.Remove(next)
-	if err := errors.Join(os.WriteFile(next, body, 0o755), os.Chmod(next, 0o755)); err != nil {
-		return err
-	}
-	return os.Rename(next, s.self)
 }
 
 // closeTunnel は、tunnel.env を消したら公開をすぐに止める。後のビルドに失敗しても、止めたままにする
