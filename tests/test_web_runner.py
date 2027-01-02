@@ -334,6 +334,18 @@ def test_streams_are_saved_for_the_home_page(world):
         (vid(3), 0, 1, now.shift(hours=-5).int_timestamp)]
 
 
+def test_late_streams_stay_on_the_home_page(world):
+    """予定の時刻に始まっていない自枠とコラボは、始まるまで残す。始まらないままの枠は外す"""
+    now = arrow.utcnow().floor('second')
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU, now.shift(minutes=-20)),
+                    video(vid(2), SUBARU, now.shift(seconds=-3), title=f'with {OKAYU}'),
+                    video(vid(3), OKAYU, now.shift(hours=-4))]
+    world.run(1)
+    rows = world.db.execute('SELECT video_id, live, ended FROM streams ORDER BY video_id')
+    assert rows.fetchall() == [(vid(1), 0, 0), (vid(2), 0, 0)]
+
+
 def test_past_streams_outlive_the_holodule(world):
     now = arrow.utcnow().floor('second')
     calendar = world.add_user(1, OKAYU)
