@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"time"
+)
+
+// ホロジュールでの名前が members.toml と違うメンバー
+var holoduleNames = map[string]string{
+	"アキロゼ": "アキ・ローゼンタール",
+	"ラプラス": "ラプラス・ダークネス",
+}
+
+// broadcast は、記録した1件の配信
+type broadcast struct {
+	Title       string
+	Host        string   // ホロジュールでの名前
+	Guests      []string // 同上
+	Start       time.Time
+	Live, Ended time.Time // 配信中だと最後に確認した時刻と、終了を確認した時刻
+}
+
+func (b broadcast) cast() []string { return append([]string{b.Host}, b.Guests...) }
+
+// Broadcasts は、from から until までに始まった配信を古い順に返す。動画と、始まらなかった予定は含めない。
+// names (ホロジュールでの名前) を渡せば、その人が配信か出演をしたものだけにする
+func (s *Store) Broadcasts(ctx context.Context, from, until time.Time, names ...string) ([]broadcast, error) {
+	only, err := json.Marshal(names)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT title, host, collab, start_at, live_at, ended_at FROM history
+		WHERE start_at >= ?1 AND start_at < ?2 AND live_at > 0 AND (?4 = 0
+			OR host IN (SELECT value FROM json_each(?3))
+			OR EXISTS (SELECT 1 FROM json_each(collab) WHERE value IN (SELECT value FROM json_each(?3))))
+		ORDER BY start_at, video_id`, from.Unix(), until.Unix(), string(only), len(names))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var found []broadcast
+	for rows.Next() {
+		var b broadcast
+		var guests []byte
+		var start, live, ended int64
+		if err := rows.Scan(&b.Title, &b.Host, &guests, &start, &live, &ended); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(guests, &b.Guests); err != nil {
+			return nil, err
+		}
+		b.Start, b.Live = time.Unix(start, 0).In(jst), time.Unix(live, 0)
+		if ended > 0 {
+			b.Ended = time.Unix(ended, 0)
+		}
+		found = append(found, b)
+	}
+	return found, rows.Err()
+}
+
+// scheduleID は、ホロジュールでの名前からチャンネル ID を返す。分からなければ空を返す
+func (s *Server) scheduleID(name string) string {
+	if official := holoduleNames[name]; official != "" {
+		name = official
+	}
+	for id, known := range s.names {
+		if known == name {
+			return id
+		}
+	}
+	return ""
+}
+
+// scheduleNames は、メンバーのホロジュールでの名前を返す
+func (s *Server) scheduleNames(channelID string) []string {
+	names := []string{s.names[channelID]}
+	for name, official := range holoduleNames {
+		if official == names[0] {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// partners は、member と一緒に配信した人の名前と回数を返す。
+// 同じコラボを両方の枠で配信することがあるため、同じ日のものは1回と数える
+func (s *Server) partners(broadcasts []broadcast, member string) map[string]int {
+	days := map[string]map[string]bool{}
+	for _, b := range broadcasts {
+		cast := b.cast()
+		if len(cast) < 2 || !slices.ContainsFunc(cast, func(name string) bool { return s.scheduleID(name) == member }) {
+			continue
+		}
+		for _, name := range cast {
+			if s.scheduleID(name) == member {
+				continue
+			}
+			if days[name] == nil {
+				days[name] = map[string]bool{}
+			}
+			days[name][b.Start.Format(time.DateOnly)] = true
+		}
+	}
+	counts := map[string]int{}
+	for name, on := range days {
+		counts[name] = len(on)
+	}
+	return counts
+}

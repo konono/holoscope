@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"os"
@@ -93,6 +94,7 @@ func removeOlder(dir, suffix string, limit time.Time) error {
 // backup は、動作中の DB から矛盾のない写しを作る。途中で止まっても、不完全なものを完成したように見せない
 func (s *Store) backup(ctx context.Context, path string) error {
 	partial := path + partialSuffix
+	numbersLimit := time.Now().Add(-max(0, s.statsLifetime-backupLifetime)).Unix()
 	// VACUUM INTO は空のファイルになら書き込める。本人だけが読めるように先に作る
 	file, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
@@ -101,6 +103,23 @@ func (s *Store) backup(ctx context.Context, path string) error {
 	defer os.Remove(partial)
 	defer file.Close()
 	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", partial); err != nil {
+		return err
+	}
+	// 視聴中の人数と登録者数は保存できる期間が決まっているので、写しを消す前に期限が来るものは入れない。
+	// 同じ数を含む直近の取得結果は、戻しても古くて使えない
+	db, err := sql.Open("sqlite", partial)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `
+		PRAGMA secure_delete = ON;
+		DELETE FROM runner_state WHERE key IN ('snapshot', 'catalog');
+		DELETE FROM viewers WHERE at < ?1;
+		DELETE FROM subscribers WHERE at < ?1`, numbersLimit); err != nil {
+		return err
+	}
+	if err := db.Close(); err != nil {
 		return err
 	}
 	if err := file.Sync(); err != nil {

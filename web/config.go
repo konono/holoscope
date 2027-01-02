@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config はすべて環境変数から読む。コンテナの実行環境を問わず同じ方法で設定できるようにする
@@ -31,6 +32,8 @@ type Config struct {
 	// AdminEmails の人は、管理画面を使え、招待がなくても登録できる
 	AdminEmails map[string]bool
 	BackupDir   string
+	// StatsLifetime は、視聴中の人数と登録者数を保存する期間
+	StatsLifetime time.Duration
 	// AlertWebhook と ContactURL は任意
 	AlertWebhook string
 	ContactURL   string
@@ -94,6 +97,11 @@ func LoadConfig() (*Config, error) {
 	required("YOUTUBE_API_KEY")
 	if n, err := strconv.Atoi(optional("SYNC_THREADS", "5")); err != nil || n < 1 || n > 64 {
 		errs = append(errs, errors.New("SYNC_THREADS must be a number from 1 to 64"))
+	}
+	if days, err := strconv.Atoi(optional("YOUTUBE_STATS_DAYS", "29")); err != nil || days < 1 || days > 1095 {
+		errs = append(errs, errors.New("YOUTUBE_STATS_DAYS must be a number from 1 to 1095"))
+	} else {
+		c.StatsLifetime = time.Duration(days) * 24 * time.Hour
 	}
 	c.AdminEmails, _ = parseAllowedEmails(os.Getenv("ADMIN_EMAILS"))
 	allowed := os.Getenv("ALLOWED_EMAILS")

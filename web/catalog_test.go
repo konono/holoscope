@@ -38,13 +38,16 @@ func TestStreamsChangeAsSoonAsFavoritesAreSaved(t *testing.T) {
 		}
 	}
 	has(choose(first), "OwnStream", "LaterCollab")
+	check(t, a.count("users WHERE streams_at > 0") == 1, "the age of the streams is unknown")
 	check(t, len(*calls) == 0, "the page must not wait for the sync")
 	has(choose(second), "OwnStream", "LaterCollab")
 	check(t, a.count("streams WHERE video_id = 'own' AND members = '"+second+"'") == 1, "the other member's stream is now a collab")
 
 	// ホロジュールから消えても追跡中の配信は、推しが出る間だけ残す
 	a.store.db.Exec("INSERT INTO streams VALUES (1, 'tracked', 'Tracked', ?, 0, ?, ?, '', 0, 0)", start, second, second)
+	a.store.db.Exec("UPDATE users SET streams_at = 5")
 	has(choose(first, second), "OwnStream", "LaterCollab", "Tracked")
+	check(t, a.count("users WHERE streams_at = 5") == 1, "kept streams look newer than they are")
 	has(choose(first), "OwnStream", "LaterCollab")
 	has(choose())
 

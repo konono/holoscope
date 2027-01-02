@@ -19,6 +19,8 @@ LEASE_SECONDS = 600
 SENDING_SECONDS = 150
 # 登録済みの予定の控えを使う期間。全員が同時に読み直さないよう、この範囲でばらつかせる
 EVENTS_TTL = (18 * 3600, 24 * 3600)
+# 更新できない配信の一覧を残す日数。YouTube の規約の30日から、バックアップが残る7日と余裕の1日を引いたもの
+STREAMS_DAYS = 22
 # 利用を停止されておらず、設定か画面で招待されている人だけを選ぶ条件
 ACTIVE = ('NOT blocked AND (allowed(email) OR EXISTS'
           ' (SELECT 1 FROM invites WHERE invites.email = users.email))')
@@ -199,6 +201,7 @@ class Store:
                  user.id, user.calendar_id, self.owner)).rowcount
             # 実行中に推しが変わっていたら、画面が選び直した一覧を残す。次の同期で正しくなる
             if updated and streams is not None and self._favorites(user.id) == user.channel_ids:
+                self.db.execute('UPDATE users SET streams_at = ? WHERE id = ?', (int(time.time()), user.id))
                 self.db.execute('DELETE FROM streams WHERE user_id = ?', (user.id,))
                 self.db.executemany(
                     'INSERT INTO streams'
@@ -254,8 +257,63 @@ class Store:
             (0 if sent else 1, webhook_id, *key, self.owner))
 
     @locked
-    def clean(self):
-        self.db.execute('DELETE FROM soon_sent WHERE start_at < ?', (int(time.time()) - 86400,))
+    def clean(self, stats_days):
+        now = int(time.time())
+        oldest = now - stats_days * 86400
+        self.db.execute('DELETE FROM soon_sent WHERE start_at < ?', (now - 86400,))
+        self.db.execute('DELETE FROM viewers WHERE at < ?', (oldest,))
+        self.db.execute('DELETE FROM subscribers WHERE at < ?', (oldest,))
+        self.db.execute('DELETE FROM sessions WHERE expires_at <= ?', (now,))
+        # 利用を止めた人や、失敗が続く人の分は、同期では入れ替わらない
+        self.db.execute('DELETE FROM streams WHERE user_id IN (SELECT id FROM users WHERE streams_at < ?)',
+                        (now - STREAMS_DAYS * 86400,))
+        self.db.execute("UPDATE users SET events = '{}' WHERE events_until <= ? AND events <> '{}'", (now,))
+        # 直近の取得結果にも同じ数が入っている。使うのは1時間までなので、新しく取得しない間も残さない
+        self.db.execute("DELETE FROM runner_state WHERE key IN ('snapshot', 'catalog')"
+                        " AND json_extract(value, '$.fetched_at') < ?", (now - 86400,))
+
+    @locked
+    def save_numbers(self, at, viewers, subscribers):
+        """視聴中の人数は取得するたびに、登録者数は1日に1件だけ記録する"""
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            self.db.executemany(
+                'INSERT OR REPLACE INTO viewers (video_id, channel_id, count, at) VALUES (?, ?, ?, ?)',
+                [(*row, at) for row in viewers])
+            self.db.executemany(
+                'INSERT INTO subscribers (channel_id, count, day, at) VALUES (?, ?, ?, ?)'
+                ' ON CONFLICT DO UPDATE SET count = excluded.count, at = excluded.at'
+                ' WHERE excluded.at > at',
+                [(*row, (at + 9 * 3600) // 86400, at) for row in subscribers])
+            self.db.execute('COMMIT')
+        except BaseException:
+            self.db.execute('ROLLBACK')
+            raise
+
+    @locked
+    def save_history(self, videos, seen_at):
+        """全員分の配信を記録する。一覧から消えたものは、最後に見た時のまま残す
+
+        seen_at は一覧を取得した時刻。古い一覧が後から届いても新しい記録を上書きしないよう、
+        同じ秒のものも使わない。見送った変化は、次の回で記録する
+        """
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            self.db.executemany("""
+                INSERT INTO history (video_id, host, title, collab, start_at, state, live_at, seen_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, iif(?6 = 2, ?7, 0), ?7)
+                ON CONFLICT DO UPDATE SET host = excluded.host, title = excluded.title,
+                    collab = excluded.collab, start_at = excluded.start_at, state = excluded.state,
+                    seen_at = excluded.seen_at, live_at = max(live_at, excluded.live_at),
+                    ended_at = CASE WHEN excluded.state <> 1 THEN 0
+                        WHEN live_at > 0 AND ended_at = 0 THEN ?7 ELSE ended_at END
+                WHERE excluded.seen_at > seen_at""",
+                [(video_id, host, title, json.dumps(collab, ensure_ascii=False), start_at, state, seen_at)
+                 for video_id, host, title, collab, start_at, state in videos])
+            self.db.execute('COMMIT')
+        except BaseException:
+            self.db.execute('ROLLBACK')
+            raise
 
     @locked
     def tracked_video_ids(self):

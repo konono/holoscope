@@ -22,6 +22,14 @@ STALE_SECONDS = 60 * 60
 VIDEO_KEYS = ('title', 'description', 'channelId', 'channelTitle', 'liveBroadcastContent')
 
 
+def viewer_count(video):
+    """配信中なら、視聴中の人数を返す。分からなければ None を返す"""
+    times = video.get('liveStreamingDetails', {})
+    if 'actualStartTime' not in times or 'actualEndTime' in times or times.get('concurrentViewers') is None:
+        return None
+    return int(times['concurrentViewers'])
+
+
 class LimitReached(Exception):
     """利用枠を守るために取得を止めていて、代わりに使える結果もない"""
 
@@ -62,7 +70,8 @@ class SharedYoutube(YoutubeUtils):
 
     def get_channels(self, channel_ids):
         def slim(channel):
-            return {'id': channel['id'], 'snippet': {'customUrl': channel['snippet'].get('customUrl')}}
+            return {'id': channel['id'], 'snippet': {'customUrl': channel['snippet'].get('customUrl')},
+                    'subscribers': channel.get('statistics', {}).get('subscriberCount')}
         return self._cached(self.channels, channel_ids, super().get_channels, slim)
 
     @staticmethod
@@ -134,6 +143,18 @@ class Source:
                 'videos': self.youtube.videos, 'channels': self.youtube.channels})
             self.store.save_state('catalog', {
                 'fetched_at': int(self.fetched_at), 'streams': self._catalog()})
+            self._save_numbers()
+
+    def _save_numbers(self):
+        """視聴中の人数と登録者数を記録する。どちらも、公開していないチャンネルでは取得できない"""
+        videos = filter(None, self.youtube.videos.values())
+        channels = filter(None, self.youtube.channels.values())
+        self.store.save_numbers(
+            int(self.fetched_at),
+            [(video['id'], video['snippet']['channelId'], viewers)
+             for video in videos if (viewers := viewer_count(video)) is not None],
+            [(channel['id'], int(channel['subscribers']))
+             for channel in channels if channel.get('subscribers')])
 
     def _catalog(self):
         """推しを変えた時に、画面が同期を待たずに選び直せるよう、全員分の配信を返す
@@ -157,7 +178,8 @@ class Source:
                     'ended': bool(event.actual_end_time),
                     'started': int(event.actual_start_time.timestamp()) if event.actual_start_time else 0,
                     'host': event.channel_id,
-                    'channel': event.channel_title, 'mentions': mentions})
+                    'channel': event.channel_title, 'mentions': mentions,
+                    'viewers': viewer_count(video)})
         return catalog
 
     def available_names(self, members):

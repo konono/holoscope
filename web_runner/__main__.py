@@ -21,6 +21,7 @@ from googleapiclient.errors import HttpError
 from holoscope.health import find_problem
 from holoscope.members import load_members
 
+from . import history
 from .notify import SEPARATOR, combine, send
 from .pace import Limiter
 from .source import Source
@@ -60,10 +61,19 @@ class Runner:
         with self.locks_kept(), ThreadPoolExecutor(self.threads) as self.notifications, \
                 ThreadPoolExecutor(self.threads) as users:
             counts = Counter(users.map(self.sync, self.store.oldest_first(user_ids)))
-        self.store.clean()
+        self.store.clean(int(self.env.get('YOUTUBE_STATS_DAYS') or 29))
         self.source.save()
         log.info(f'results: {dict(counts)}, YouTube quota used today: {self.source.quota.used}')
         self.report_health()
+        if self.fresh:
+            self.record_history()
+
+    def record_history(self):
+        try:
+            log.info(f'recorded {history.record(self.store)} broadcasts')
+        except Exception as e:
+            # 記録できなくても、同期は成功とする。次の回で取り直す
+            log.error(f'could not record the broadcasts: {describe(e)}')
 
     def resend(self):
         """送れなかった「もうすぐ開始」の通知を送り直す"""

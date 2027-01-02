@@ -18,7 +18,7 @@ from holoscope.core import Holoscope
 from holoscope.datamodel import DiscordConfiguration, YoutubeConfiguration
 from holoscope.members import load_members
 from web_runner import __main__ as runner
-from web_runner import source, sync
+from web_runner import history, source, sync
 from web_runner.store import Store
 
 ROOT = pathlib.Path(__file__).parent.parent
@@ -44,6 +44,7 @@ class FakeYoutube:
     def __init__(self, videos):
         self.data = {v['id']: v for v in videos}
         self.calls = []
+        self.subscribers = {}
 
     def _list(self, kind, items, ids):
         ids = ids.split(',')
@@ -55,7 +56,8 @@ class FakeYoutube:
         return SimpleNamespace(list=lambda id, part: self._list('videos', self.data, id))
 
     def channels(self):
-        channels = {c: {'id': c, 'snippet': {'customUrl': f'@handle{n}'}}
+        channels = {c: {'id': c, 'snippet': {'customUrl': f'@handle{n}'},
+                        'statistics': self.subscribers.get(c, {})}
                     for n, c in enumerate(MEMBERS.values()) if c != GONE}
         return SimpleNamespace(list=lambda id, part: self._list('channels', channels, id))
 
@@ -109,6 +111,9 @@ class World:
             self.db.executescript(sql)
         self.videos, self.calendars, self.sent = [], {}, []
         self.holodule = None
+        self.schedule = []
+        self.subscribers = {}
+        self.env = {}
         self.youtube = None
         self.disconnected = set()
 
@@ -154,6 +159,11 @@ class World:
         return self.calendars[refresh_token]
 
     def _get(self, url, **_):
+        if url == history.URL:
+            if isinstance(self.schedule, Exception):
+                raise self.schedule
+            body = {'dateGroupList': [{'videoList': self.schedule}]}
+            return SimpleNamespace(json=lambda: body, raise_for_status=lambda: None)
         if isinstance(self.holodule, Exception):
             raise self.holodule
         ids = self.holodule if self.holodule is not None else [v['id'] for v in self.videos]
@@ -165,16 +175,18 @@ class World:
             self.sent.append((url.rsplit('/', 1)[1], message.split('\n')[0]))
         return SimpleNamespace(ok=True)
 
-    def run(self, *user_ids, fresh=True):
+    def run(self, *user_ids, fresh=True, resend=None):
         self.sent.clear()
         self.youtube = FakeYoutube(self.videos)
-        env = {'DATABASE_PATH': str(self.path), 'ENCRYPTION_KEY': base64.b64encode(KEY).decode(),
+        self.youtube.subscribers = self.subscribers
+        env = {**self.env, 'DATABASE_PATH': str(self.path),
+               'ENCRYPTION_KEY': base64.b64encode(KEY).decode(),
                'YOUTUBE_API_KEY': 'k', 'GOOGLE_CLIENT_ID': 'i', 'GOOGLE_CLIENT_SECRET': 's',
                'ALERT_WEBHOOK_URL': 'https://discord.example/admin', 'ALLOWED_EMAILS': 'X@example.com'}
         with patch.object(runner, 'build', return_value=self.youtube), \
                 patch.object(runner, 'build_calendar', self._connect), \
                 patch('requests.get', self._get), patch('requests.post', self._post):
-            if user_ids:
+            if user_ids or resend is False:
                 runner.run(list(user_ids), env, fresh)
             else:
                 runner.resend(env)
@@ -516,3 +528,156 @@ def test_youtube_failure_is_not_repeated_for_every_user(world):
     with patch.object(FakeYoutube, 'channels', side_effect=error) as api:
         world.run(1, 2, 3, 4, 5)
     assert api.call_count == 1 and {world.status(n) for n in range(1, 6)} == {'error'}
+
+
+def listed(n, status, at='2027/01/01 20:00:05', host='猫又おかゆ', collab=()):
+    return {'url': f'https://www.youtube.com/watch?v={vid(n)}', 'name': host, 'title': ' 歌枠 ',
+            'collaboTalents': [{'name': name} for name in collab], 'datetime': at, 'status': status}
+
+
+def test_every_broadcast_is_recorded(world, caplog):
+    def rows():
+        return [tuple(r) for r in world.db.execute(
+            'SELECT video_id, host, title, collab, start_at, state, live_at, ended_at FROM history'
+            ' ORDER BY video_id')]
+
+    def run(now, *schedule, **kwargs):
+        world.schedule = list(schedule)
+        with patch('web_runner.store.time.time', return_value=now):
+            world.run(1, **kwargs)
+        return rows()
+
+    world.add_user(1, SUBARU)
+    world.videos = [video(vid(1), OKAYU)]
+    planned = int(arrow.get('2027-01-01T20:00:00+09:00').timestamp())
+    now = int(time.time())
+    first = (vid(1), '猫又おかゆ', '歌枠', '["Risu"]')
+    other = {**listed(9, 1), 'url': 'https://www.twitch.tv/x'}
+    assert run(now, listed(1, 3, '2027/01/01 20:00:00', collab=['Risu']), listed(2, 1), other) == [
+        (*first, planned, 3, 0, 0), (vid(2), '猫又おかゆ', '歌枠', '[]', planned + 5, 1, 0, 0)]
+    # 始まると実際の時刻になり、配信中と終了を確認した時刻が残る。手動の同期では記録しない
+    live = listed(1, 2, collab=['Risu'])
+    assert run(now + 900, live)[0] == (*first, planned + 5, 2, now + 900, 0)
+    assert run(now + 1000, listed(1, 1), fresh=False)[0][5] == 2
+    assert run(now + 1800, live)[0][6:] == (now + 1800, 0)
+    done = listed(1, 1, collab=['Risu'])
+    assert run(now + 2700, done)[0] == (*first, planned + 5, 1, now + 1800, now + 2700)
+    saved = run(now + 3600, done)
+    assert saved[0][6:] == (now + 1800, now + 2700)
+    # 一覧から消えても、取得や解析に失敗しても、記録は残り、同期も続く
+    assert run(now + 4500) == saved
+    world.schedule = requests.ConnectionError('secret')
+    world.run(1)
+    assert run(now + 5400, listed(3, 1), {'url': done['url']}) == saved
+    assert world.status(1) == 'ok'
+    assert 'could not record' in caplog.text and 'secret' not in caplog.text
+
+
+def test_broadcasts_are_recorded_without_users(world):
+    world.schedule = [listed(1, 1)]
+    world.run()
+    assert not world.db.execute('SELECT * FROM history').fetchall()  # 通知の送り直しでは記録しない
+    world.run(resend=False)
+    assert world.db.execute('SELECT video_id FROM history').fetchall() == [(vid(1),)]
+    assert not world.youtube.calls
+
+
+def test_late_answers_do_not_undo_the_history(world):
+    def store():
+        return Store(world.path, base64.b64encode(KEY).decode(), lambda _: True)
+
+    def seen(state):
+        return [(vid(1), 'h', 't', [], 50, state)]
+    slow, fast = store(), store()
+    slow.save_history(seen(2), 100)
+    fast.save_history(seen(1), 300)
+    for late in (200, 300):  # 同じ秒に取得したものは、どちらが新しいか分からない
+        slow.save_history(seen(2), late)
+    assert tuple(world.db.execute('SELECT state, live_at, ended_at, seen_at FROM history').fetchone()) == (
+        1, 100, 300, 300)
+
+
+def test_numbers_are_kept_for_the_configured_days(world):
+    def rows(table):
+        return [tuple(r) for r in world.db.execute(f'SELECT * FROM {table} ORDER BY at, 1')]
+
+    def run(after):
+        with patch('web_runner.source.time.time', return_value=now + after), \
+                patch('web_runner.store.time.time', return_value=now + after):
+            world.run(1)
+
+    now = int(arrow.get('2027-01-02T14:59:00+00:00').timestamp())  # 日本時間の23時59分
+    began = arrow.get(now).isoformat()
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU, actualStartTime=began, concurrentViewers='1234'),
+                    video(vid(2), SUBARU, actualStartTime=began),  # 人数を公開していない
+                    video(vid(4), SUBARU, actualStartTime=began, concurrentViewers=None),
+                    video(vid(3), KORONE, actualStartTime=began, actualEndTime=began,
+                          concurrentViewers='9')]
+    world.subscribers = {OKAYU: {'subscriberCount': '2000000'}, SUBARU: {'hiddenSubscriberCount': True}}
+    run(0)
+    assert rows('viewers') == [(vid(1), now, OKAYU, 1234)]
+    day = (now + 9 * 3600) // 86400
+    assert rows('subscribers') == [(OKAYU, day, now, 2000000)]
+    assert {s['id']: s['viewers'] for s in world.state('catalog')['streams']} == {
+        vid(1): 1234, vid(2): None, vid(3): None, vid(4): None}
+    # 同じ日は上書きし、日本時間で日付が変わると増える
+    run(30)
+    run(60)
+    assert [r[1:3] for r in rows('subscribers')] == [(day, now + 30), (day + 1, now + 60)]
+    world.env['YOUTUBE_STATS_DAYS'] = '100'
+    run(99 * 86400)
+    assert len(rows('viewers')) == 4
+    del world.env['YOUTUBE_STATS_DAYS']  # 設定がなければ、規約の30日を超えない
+    later = 99 * 86400 + 900
+    run(later)
+    assert [r[1] for r in rows('viewers')] == [now + 99 * 86400, now + later]
+    assert all(r[2] > now + 70 * 86400 for r in rows('subscribers'))
+    # 新しく取得しなくなっても、どこにも残らない
+    with patch('web_runner.store.time.time', return_value=later + now + 30 * 86400):
+        world.run(resend=False)
+    assert rows('viewers') == rows('subscribers') == []
+    left = world.db.execute('SELECT key, value FROM runner_state').fetchall()
+    assert 'quota' in dict(left) and 'iewers' not in str(left) and 'subscribers' not in str(left)
+
+
+def test_data_that_is_no_longer_updated_is_deleted(world):
+    def left():
+        return [world.db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in (
+            'streams WHERE user_id = 1', "users WHERE id = 1 AND events <> '{}'", 'sessions')]
+
+    def clean(days):
+        with patch('web_runner.store.time.time', return_value=now + days * 86400):
+            world.run(resend=False)
+
+    now = arrow.utcnow().int_timestamp
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU)]
+    world.run(1)
+    world.db.executemany('INSERT INTO sessions VALUES (?, 1, ?)',
+                         [(b'a', now + 86400 * 2), (b'b', now + 86400 * 40)])
+    assert left() == [1, 1, 2]
+    # 利用を止めた人は、もう同期されない
+    world.db.execute('UPDATE users SET blocked = 1')
+    world.db.commit()
+    clean(0)
+    assert left() == [1, 1, 2]
+    clean(3)
+    assert left() == [1, 0, 1]
+    clean(21)
+    assert left() == [1, 0, 1]
+    clean(23)
+    assert left() == [0, 0, 1]
+
+
+def test_failing_syncs_do_not_keep_old_streams(world):
+    world.add_user(1, OKAYU)
+    world.videos = [video(vid(1), OKAYU)]
+    world.run(1)
+    world.db.execute('UPDATE users SET streams_at = streams_at - 23 * 86400')
+    world.db.commit()
+    with patch.object(runner, 'sync_user', side_effect=RuntimeError('x')):
+        world.run(1)
+    assert world.db.execute('SELECT count(*) FROM streams').fetchone()[0] == 0
+    world.run(1)
+    assert world.db.execute('SELECT count(*) FROM streams').fetchone()[0] == 1

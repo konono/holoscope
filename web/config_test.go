@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadConfig(t *testing.T) {
@@ -18,6 +19,7 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, c.Allowed("a@EXAMPLE.com") && !c.Allowed("b@example.com") && !c.Allowed(""), "only invited emails are allowed")
+	check(t, c.StatsLifetime < 30*24*time.Hour, "YouTube does not allow more than 30 days by default")
 	check(t, !c.Secure(), "localhost may use http")
 
 	t.Setenv("ALLOWED_EMAILS", "*")
@@ -29,9 +31,10 @@ func TestLoadConfig(t *testing.T) {
 	t.Setenv("ENCRYPTION_KEY", "not-a-key-value")
 	t.Setenv("ALLOWED_EMAILS", "")
 	t.Setenv("ALERT_WEBHOOK_URL", "https://example.com/not-a-key-value")
+	t.Setenv("YOUTUBE_STATS_DAYS", "forever")
 	t.Setenv("CONTACT_URL", "javascript:alert(1)")
 	_, err = LoadConfig()
-	for _, want := range []string{"ALERT_WEBHOOK_URL", "CONTACT_URL", "BASE_URL", "ENCRYPTION_KEY", "ALLOWED_EMAILS"} {
+	for _, want := range []string{"ALERT_WEBHOOK_URL", "CONTACT_URL", "BASE_URL", "ENCRYPTION_KEY", "ALLOWED_EMAILS", "YOUTUBE_STATS_DAYS"} {
 		check(t, err != nil && strings.Contains(err.Error(), want), "missing error about "+want)
 	}
 	check(t, !strings.Contains(err.Error(), "not-a-key-value"), "the key must not appear in errors")
