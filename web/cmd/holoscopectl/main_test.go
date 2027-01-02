@@ -1,0 +1,602 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// github は、サーバーが取り込む元のリポジトリ
+type github struct {
+	t   *testing.T
+	dir string
+}
+
+// host は、フォルダを HOME にしたサーバー
+type host struct {
+	*ctl
+	t        *testing.T
+	out, log bytes.Buffer
+}
+
+func newGitHub(t *testing.T) *github {
+	t.Helper()
+	t.Parallel()
+	g := &github{t, filepath.Join(t.TempDir(), "origin")}
+	git(t, ".", "init", "-q", "-b", "main", g.dir)
+	if err := os.CopyFS(filepath.Join(g.dir, "deploy_scripts", "web"), os.DirFS("../../../deploy_scripts/web")); err != nil {
+		t.Fatal(err)
+	}
+	g.commit("first")
+	return g
+}
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// commit は、main に新しい版を足す。files は空のファイルとして加える
+func (g *github) commit(title string, files ...string) {
+	g.t.Helper()
+	for _, name := range files {
+		write(g.t, filepath.Join(g.dir, name), "")
+	}
+	git(g.t, g.dir, "add", "-A")
+	git(g.t, g.dir, "commit", "-q", "--allow-empty", "-m", title)
+}
+
+// empty は、ソースだけを取得したサーバーを作る
+func (g *github) empty() *host {
+	g.t.Helper()
+	h := &host{t: g.t}
+	home := g.t.TempDir()
+	h.ctl = &ctl{server: newServer(home, filepath.Join(home, "holoscopectl"), &h.log), yes: true, in: strings.NewReader(""), out: &h.out}
+	h.program = helper
+	write(g.t, h.self, "ctl old")
+	git(g.t, ".", "clone", "-q", g.dir, h.repo)
+	return h
+}
+
+// server は、user という利用者がいる動作中のサーバーを作る
+func (g *github) server(key, user string) *host {
+	g.t.Helper()
+	h := g.empty()
+	write(g.t, h.setting(appEnv), "ENCRYPTION_KEY="+key+"\nYOUTUBE_STATS_DAYS=29\n")
+	write(g.t, h.setting(tunnelEnv), "TUNNEL_TOKEN="+key+"\n")
+	h.must("deploy")
+	h.sql(`CREATE TABLE users (name TEXT); CREATE TABLE history (id); CREATE TABLE viewers (at INTEGER);
+		CREATE TABLE runner_state (key TEXT); INSERT INTO runner_state VALUES ('snapshot'), ('kept');
+		INSERT INTO viewers VALUES (unixepoch() - 25 * 86400), (unixepoch());
+		PRAGMA user_version = 16; INSERT INTO users VALUES ('` + user + `')`)
+	return h
+}
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func remove(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func query(t *testing.T, path, text string) string {
+	t.Helper()
+	if !exists(path) {
+		write(t, path, "")
+	}
+	db, err := openDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// アプリと同じ形にする
+	if _, err := db.Exec("PRAGMA journal_mode = WAL"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(text, "SELECT") {
+		if _, err := db.Exec(text); err != nil {
+			t.Fatal(err)
+		}
+		return ""
+	}
+	var value string
+	if err := db.QueryRow(text).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func (h *host) file(names ...string) string {
+	return filepath.Join(append([]string{h.home}, names...)...)
+}
+
+func (h *host) sql(text string) string {
+	h.t.Helper()
+	return query(h.t, h.file("volume", dbFile), text)
+}
+
+func (h *host) run(args ...string) error {
+	h.out.Reset()
+	h.log.Reset()
+	h.keepWork = false
+	return h.ctl.run(context.Background(), args)
+}
+
+func (h *host) must(args ...string) {
+	h.t.Helper()
+	if err := h.run(args...); err != nil {
+		h.t.Fatalf("%v: %v\n%s", args, err, h.log.String())
+	}
+}
+
+func (h *host) fails(want string, args ...string) {
+	h.t.Helper()
+	if err := h.run(args...); err == nil || !strings.Contains(err.Error(), want) {
+		h.t.Errorf("%v: err = %v, want %q", args, err, want)
+	}
+}
+
+func names(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	var list []string
+	for _, entry := range entries {
+		list = append(list, strings.TrimSuffix(entry.Name(), ".service"))
+	}
+	slices.Sort(list)
+	return strings.Join(list, " ")
+}
+
+// state は、動いているサービス、ソースの版、イメージの版、鍵、利用者を1行で返す
+func (h *host) state() string {
+	h.t.Helper()
+	version, err := h.git(context.Background(), "log", "-1", "--format=%s")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	running, _ := os.ReadFile(h.file("images", "current"))
+	return fmt.Sprintf("%s / %s / %s / %s / %s", names(h.t, h.file("active")), version, running,
+		readSetting(h.setting(appEnv), "ENCRYPTION_KEY"), h.sql("SELECT name FROM users"))
+}
+
+func (h *host) expect(want string) {
+	h.t.Helper()
+	if got := h.state(); got != want {
+		h.t.Errorf("\n got %s\nwant %s", got, want)
+	}
+	for _, pattern := range []string{h.file("volume", "*.partial"), h.file("volume", ".*.partial"), filepath.Join(h.backups, ".partial-*"), h.setting(".partial-*")} {
+		if left, _ := filepath.Glob(pattern); len(left) > 0 {
+			h.t.Errorf("left: %v", left)
+		}
+	}
+	if !h.keepWork && exists(h.work) {
+		h.t.Errorf("left: %s", h.work)
+	}
+}
+
+func (h *host) saved() []string {
+	files, _ := filepath.Glob(filepath.Join(h.backups, "holoscope-*.tar.gz"))
+	return files
+}
+
+const both = "holoscope holoscope-tunnel"
+
+func TestBackupAndRestore(t *testing.T) {
+	h := newGitHub(t).server("a", "subaru")
+	old := filepath.Join(h.backups, time.Now().UTC().Add(-8*24*time.Hour).Format(backupLayout))
+	write(t, old, "old")
+	h.must("backup")
+	saved := h.saved()
+	// 古い控えは知らせるだけで、消さない
+	if len(saved) != 2 || saved[0] != old || !strings.Contains(h.log.String(), "7日より前の控えが 1 個") {
+		t.Fatalf("backups = %v\n%s", saved, h.log.String())
+	}
+	if info, _ := os.Stat(saved[1]); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v", info.Mode())
+	}
+	h.work = t.TempDir()
+	in, err := h.open(context.Background(), saved[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 控えを置いている間に期限が来る数値は入れない。DB の形の番号は残す
+	if got := query(t, in.path(dbFile), "SELECT (SELECT count(*) FROM viewers) || (SELECT group_concat(key) FROM runner_state) || (SELECT user_version FROM pragma_user_version)"); got != "1kept16" {
+		t.Errorf("numbers = %s", got)
+	}
+	h.sql("UPDATE users SET name = 'changed'")
+	h.must("restore", saved[1])
+	h.expect(both + " / first / first / a / subaru")
+
+	// 標準出力には、控えだけを書く
+	h.must("backup", "-")
+	sent := filepath.Join(t.TempDir(), "sent.tar.gz")
+	write(t, sent, h.out.String())
+	count := len(h.saved())
+	h.sql("UPDATE users SET name = 'changed'")
+	h.must("restore", sent)
+	h.expect(both + " / first / first / a / subaru")
+	if len(h.saved()) != count+1 { // 戻す前の控えが増える
+		t.Errorf("backups = %v", h.saved())
+	}
+	h.must("status")
+	if got := h.out.String(); !strings.Contains(got, "利用者 1 人、配信の記録 0 件 (DB の番号 16)") || !strings.Contains(got, "first") {
+		t.Errorf("status = %s", got)
+	}
+}
+
+// brokenPipe は、途中で接続が切れた時のように、書き込みに失敗する
+type brokenPipe struct{}
+
+func (brokenPipe) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// 手元に送れなくても、サーバーの中には戻せる控えが残る
+func TestBackupSurvivesALostConnection(t *testing.T) {
+	for _, command := range []string{"backup", "stop"} {
+		t.Run(command, func(t *testing.T) {
+			h := newGitHub(t).server("a", "subaru")
+			h.ctl.out = brokenPipe{}
+			h.fails("サーバーの中には保存しています", command, "-")
+			if len(h.saved()) != 1 {
+				t.Fatalf("backups = %v", h.saved())
+			}
+			h.sql("UPDATE users SET name = 'changed'")
+			h.must("restore", h.saved()[0])
+			h.expect(both + " / first / first / a / subaru")
+		})
+	}
+}
+
+// 新しいサーバーは、setup で設定を用意し、値を書いてから deploy で起動する
+func TestSetupAndDeploy(t *testing.T) {
+	h := newGitHub(t).empty()
+	h.fails("setup", "deploy")
+	h.must("setup")
+	env := h.setting(appEnv)
+	key := readSetting(env, "ENCRYPTION_KEY")
+	if raw, err := base64.StdEncoding.DecodeString(key); err != nil || len(raw) != 32 {
+		t.Errorf("bad key: %v", err)
+	}
+	if info, _ := os.Stat(env); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v", info.Mode())
+	}
+	h.must("setup") // 書いた設定を上書きしない
+	if readSetting(env, "ENCRYPTION_KEY") != key {
+		t.Error("replaced the settings")
+	}
+	expect := func(want string) {
+		t.Helper()
+		if got := names(t, h.file("active")); got != want {
+			t.Errorf("active = %s, want %s", got, want)
+		}
+	}
+	write(t, h.file("crash-once"), "") // 設定の誤りなどで、最初は起動できない
+	h.fails("the last log line", "deploy")
+	expect("")
+	h.must("deploy")
+	expect("holoscope")
+	// トンネルは、設定を置けば動き、消せば止まる
+	write(t, h.setting(tunnelEnv), "TUNNEL_TOKEN=x\n")
+	h.must("deploy")
+	expect(both)
+	remove(t, h.setting(tunnelEnv))
+	// ビルドできなくても、公開は先に止める
+	broken := filepath.Join(h.repo, "broken")
+	write(t, broken, "")
+	h.fails("cannot build", "deploy")
+	expect("holoscope")
+	if exists(filepath.Join(h.units, tunnelUnit)) {
+		t.Error("the tunnel would start again after a reboot")
+	}
+	remove(t, broken)
+	h.must("deploy")
+	expect("holoscope")
+}
+
+// 続けて控えを作っても、前の控えを上書きしない
+func TestBackupsAreNeverReplaced(t *testing.T) {
+	h := newGitHub(t).server("a", "subaru")
+	bodies := map[string]string{}
+	for _, name := range []string{"1", "2", "3"} {
+		h.sql("UPDATE users SET name = '" + name + "'")
+		h.must("backup")
+		for _, path := range h.saved() {
+			body, _ := os.ReadFile(path)
+			if before, ok := bodies[path]; ok && before != string(body) {
+				t.Errorf("%s was replaced", path)
+			}
+			bodies[path] = string(body)
+		}
+	}
+	// 作ったばかりの控えに戻しても、直前の控えがそれを置き換えない
+	h.must("restore", h.saved()[1])
+	if got := h.sql("SELECT name FROM users"); got != "2" || len(h.saved()) != 4 {
+		t.Errorf("name = %s, backups = %v", got, h.saved())
+	}
+}
+
+func TestRestoreChecksTheBackupFirst(t *testing.T) {
+	g := newGitHub(t)
+	a, b := g.server("a", "subaru"), g.server("b", "okayu")
+	a.must("backup")
+	saved := a.saved()[0]
+	want := b.state()
+	b.fails("ENCRYPTION_KEY", "restore", saved)
+	b.fails("ENCRYPTION_KEY", "rollback", saved)
+	body, _ := os.ReadFile(saved)
+	broken := filepath.Join(t.TempDir(), "broken.tar.gz")
+	write(t, broken, string(body[:len(body)/2]))
+	b.fails("控えを読めません", "restore", "--settings", broken)
+	b.expect(want)
+	if len(b.saved()) != 0 {
+		t.Error("saved a backup for a broken one")
+	}
+	b.must("restore", "--settings", saved)
+	b.expect(both + " / first / first / a / subaru")
+
+	g.commit("second")
+	a.must("upgrade")
+	a.must("backup")
+	files := a.saved()
+	b.fails("先に upgrade", "restore", files[len(files)-1])
+}
+
+func TestUpgrade(t *testing.T) {
+	g := newGitHub(t)
+	h := g.server("a", "subaru")
+	// 一時的に足したサービスも、止めてから動かし直す
+	write(t, filepath.Join(h.units, "holoscope-collect.container"), "")
+	write(t, h.file("active", "holoscope-collect.service"), "")
+	h.must("upgrade")
+	if !strings.Contains(h.log.String(), "最新") || len(h.saved()) != 0 {
+		t.Errorf("log = %s", h.log.String())
+	}
+	g.commit("second")
+	h.yes = false
+	h.fails("やめました", "upgrade")
+	h.in = strings.NewReader("y\n")
+	h.must("upgrade")
+	h.expect("holoscope holoscope-collect holoscope-tunnel / second / second / a / subaru")
+	if len(h.saved()) != 1 {
+		t.Error("did not save a backup")
+	}
+	if body, _ := os.ReadFile(h.self); string(body) != "ctl second" {
+		t.Errorf("holoscopectl = %s", body)
+	}
+	if info, _ := os.Stat(h.self); info.Mode().Perm() != 0o755 {
+		t.Errorf("mode = %v", info.Mode())
+	}
+}
+
+func TestFailedUpgradeGoesBack(t *testing.T) {
+	for _, problem := range []string{"broken", "crash"} {
+		t.Run(problem, func(t *testing.T) {
+			g := newGitHub(t)
+			h := g.server("a", "subaru")
+			want := h.state()
+			g.commit("second", problem)
+			h.fails("", "upgrade")
+			h.expect(want)
+			if body, _ := os.ReadFile(h.self); string(body) != "ctl old" {
+				t.Errorf("holoscopectl = %s", body)
+			}
+			remove(t, filepath.Join(g.dir, problem))
+			g.commit("third")
+			h.must("upgrade")
+			h.expect(both + " / third / third / a / subaru")
+		})
+	}
+}
+
+// 止めた後に Ctrl+C を押しても、止めたままにしない
+func TestInterruptedUpgradeGoesBack(t *testing.T) {
+	g := newGitHub(t)
+	h := g.server("a", "subaru")
+	want := h.state()
+	g.commit("second")
+	write(t, h.file("hang-once"), "")
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for !exists(h.file("hanging")) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if err := h.ctl.run(ctx, []string{"upgrade"}); err == nil || !strings.Contains(err.Error(), "元の版とデータに戻しました") {
+		t.Errorf("err = %v", err)
+	}
+	h.expect(want)
+}
+
+// 元に戻せない時は、直前のデータを残して、その場所を伝える
+func TestKeepsTheDataWhenItCannotGoBack(t *testing.T) {
+	g := newGitHub(t)
+	h := g.server("a", "subaru")
+	g.commit("second")
+	write(t, h.file("stuck-after-start"), "")
+	err := h.run("upgrade")
+	if err == nil || !strings.Contains(err.Error(), h.work) {
+		t.Fatalf("err = %v", err)
+	}
+	defer os.RemoveAll(h.work)
+	if got := query(t, filepath.Join(h.work, "before.db"), "SELECT name FROM users"); got != "subaru" {
+		t.Errorf("name = %s", got)
+	}
+}
+
+func TestRollback(t *testing.T) {
+	g := newGitHub(t)
+	h := g.server("a", "subaru")
+	before := h.state()
+	g.commit("second")
+	h.must("upgrade")
+	saved := h.saved()[0]
+	if !strings.Contains(h.log.String(), "holoscopectl rollback "+saved) {
+		t.Errorf("log = %s", h.log.String())
+	}
+	h.sql("UPDATE users SET name = 'okayu'; ALTER TABLE users ADD COLUMN extra") // 新しい版が、DB の形を変えた
+	after := h.state()
+
+	broken := filepath.Join(h.repo, "broken")
+	write(t, broken, "")
+	h.fails("cannot build", "rollback", saved)
+	h.expect(after)
+	remove(t, broken)
+	write(t, h.file("crash-once"), "")
+	h.fails("元の版とデータに戻しました", "rollback", saved)
+	h.expect(after)
+	if got := h.sql("SELECT count(*) FROM pragma_table_info('users')"); got != "2" {
+		t.Errorf("columns = %s", got)
+	}
+
+	h.must("rollback", saved)
+	h.expect(before)
+	if got := h.sql("SELECT count(*) FROM pragma_table_info('users')"); got != "1" {
+		t.Errorf("columns = %s", got)
+	}
+	h.must("upgrade") // もう一度更新できる
+	h.expect(strings.ReplaceAll(before, "first", "second"))
+}
+
+func TestMoveToAnotherServer(t *testing.T) {
+	g := newGitHub(t)
+	a, b := g.server("a", "subaru"), g.server("b", "okayu")
+	a.must("stop", "-")
+	sent := filepath.Join(t.TempDir(), "sent.tar.gz")
+	write(t, sent, a.out.String())
+	a.expect(" / first / first / a / subaru")
+	if got := names(t, a.file("masked")); got != both || len(a.saved()) != 1 {
+		t.Errorf("masked = %s, backups = %v", got, a.saved())
+	}
+	b.must("restore", "--settings", sent)
+	b.expect(both + " / first / first / a / subaru")
+	if got := b.sql("SELECT count(*) FROM viewers"); got != "2" { // 期限が近い数値も移す
+		t.Errorf("moved numbers = %s", got)
+	}
+	// 誤って動かすと、通知が二重に届く
+	g.commit("second")
+	stopped := a.state()
+	a.fails("start", "deploy")
+	a.fails("start", "upgrade")
+	a.fails("動いていません", "stop")
+	a.expect(stopped)
+	a.must("status")
+	if !strings.Contains(a.out.String(), "止めています") {
+		t.Errorf("status = %s", a.out.String())
+	}
+	a.must("start")
+	a.expect(both + " / first / first / a / subaru")
+	a.fails("stop で止めた", "start")
+
+	// 止めた所に、引っ越し先から戻ってこられる
+	a.must("stop")
+	b.sql("UPDATE users SET name = 'korone'")
+	b.must("stop")
+	a.must("restore", "--settings", b.saved()[len(b.saved())-1])
+	a.expect(both + " / first / first / a / korone")
+	a.fails("stop で止めた", "start")
+}
+
+func TestFailedStopStartsAgain(t *testing.T) {
+	h := newGitHub(t).server("a", "subaru")
+	want := h.state()
+	write(t, h.backups, "not a directory") // 控えを保存できない
+	h.fails("動かし直しました", "stop")
+	h.expect(want)
+	if got := names(t, h.file("masked")); got != "" || exists(h.setting(stoppedFile)) {
+		t.Errorf("masked = %s", got)
+	}
+}
+
+// 止めたサーバーへの復元に失敗しても、動き出さない
+func TestFailedRestoreKeepsAStoppedServerStopped(t *testing.T) {
+	h := newGitHub(t).server("a", "subaru")
+	h.must("stop")
+	want := h.state()
+	write(t, h.file("crash-once"), "")
+	h.fails("止めたまま", "restore", h.saved()[0])
+	h.expect(want)
+	if got := names(t, h.file("masked")); got != both {
+		t.Errorf("masked = %s", got)
+	}
+	h.must("start")
+	h.expect(both + want)
+}
+
+// 版かデータがなかったサーバーでは、失敗した時に途中のものが残るので、再起動しても動かないようにする
+func TestFailedRestoreToANewServer(t *testing.T) {
+	for _, has := range []string{"nothing", "data", "image"} {
+		t.Run(has, func(t *testing.T) {
+			g := newGitHub(t)
+			a, b := g.server("a", "subaru"), g.empty()
+			a.must("stop")
+			switch has {
+			case "image": // 前に起動できなかったサーバー
+				write(t, b.file("images", "current"), "zero")
+			case "data":
+				b.sql("CREATE TABLE users (name TEXT); INSERT INTO users VALUES ('okayu')")
+				write(t, b.setting(appEnv), "ENCRYPTION_KEY=old\n")
+			}
+			write(t, b.file("crash-once"), "")
+			b.fails("止めたまま", "restore", "--settings", a.saved()[0])
+			if got := names(t, b.file("active")) + "/" + names(t, b.file("masked")); got != "/"+both {
+				t.Errorf("active / masked = %s", got)
+			}
+			if has == "data" {
+				if got := b.sql("SELECT name FROM users"); got != "okayu" || len(b.saved()) != 1 {
+					t.Errorf("data = %s, backups = %v", got, b.saved())
+				}
+			}
+			b.must("restore", "--settings", a.saved()[0]) // 直してから、もう一度やり直せる
+			b.expect(both + " / first / first / a / subaru")
+		})
+	}
+}
+
+func TestOnlyOneCommandAtATime(t *testing.T) {
+	h := newGitHub(t).server("a", "subaru")
+	unlock, err := h.lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.fails("ほかの holoscopectl", "backup")
+	h.must("status")
+	unlock()
+	h.must("backup")
+}
+
+func TestRejectsWrongArguments(t *testing.T) {
+	c := &ctl{server: newServer(t.TempDir(), "", io.Discard), in: strings.NewReader(""), out: io.Discard}
+	for _, args := range [][]string{{}, {"remove"}, {"status", "a"}, {"upgrade", "--settings"}, {"upgrade", "-"}, {"restore"},
+		{"restore", "a", "b"}, {"rollback", "a", "--settings"}, {"backup", "a"}, {"backup", "-x"}} {
+		if err := c.run(context.Background(), args); err == nil || err.Error() != usage {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if err := c.run(context.Background(), []string{"--help"}); err != nil {
+		t.Error(err)
+	}
+}

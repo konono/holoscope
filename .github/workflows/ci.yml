@@ -37,4 +37,8 @@ jobs:
         run: |
           cp holoscope.env.example holoscope.env
           docker compose --profile tunnel config --quiet
-      - run: shellcheck tests/container_smoke.sh deploy_scripts/web/podman/deploy.sh web/https/https.sh
+      - run: shellcheck tests/container_smoke.sh web/https/https.sh
+      - name: Check that holoscopectl runs
+        run: |
+          docker build --target ctl -o ctl .
+          ctl/holoscopectl --help
