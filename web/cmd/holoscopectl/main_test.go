@@ -44,6 +44,8 @@ case "$1 $2" in
   "untag "*) rm "$(file "$3")" ;;
   "ps "*) echo "holoscope (Up)" ;;
   "run "*)
+    while [ "$1" != --entrypoint ]; do shift; done
+    [ -e "$(file "$3")" ] || { echo "no image $3" >&2; exit 125; }
     while [ "$1" != -c ]; do shift; done
     [ "$2" != "import web_runner.__main__" ] || exit 0
     mkdir -p "$volume"
@@ -256,6 +258,32 @@ func TestBackupAndRestore(t *testing.T) {
 	w.sql("a", "UPDATE users SET name = 'changed'")
 	w.must("restore", "a", saved[0])
 	w.expect("a", "holoscope holoscope-tunnel / first / first / ENCRYPTION_KEY=key-a / subaru")
+}
+
+// --build がなかったころの deploy.sh は、知らない引数を無視して、入れ替えまで進む
+func TestVersionWithoutBuildOnly(t *testing.T) {
+	w := newWorld(t)
+	script := w.origin + "/deploy_scripts/web/podman/deploy.sh"
+	body, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.Replace(string(body), `= --build ]`, `= --unused ]`, 1)
+	if old == string(body) || !strings.Contains(old, "--build-arg") {
+		t.Fatal("could not make the old script")
+	}
+	w.write(script, old, 0o755)
+	w.commit("old")
+	w.server("a", "subaru")
+	want := w.state("a")
+	w.must("backup", "a")
+	w.must("restore", "a", w.backups("a")[0])
+	w.expect("a", want)
+	w.write(script, string(body), 0o755)
+	w.commit("new")
+	w.must("upgrade", "a")
+	w.must("rollback", "a", w.backups("a")[0])
+	w.expect("a", want)
 }
 
 // 続けて控えを作っても、前の控えを上書きしない

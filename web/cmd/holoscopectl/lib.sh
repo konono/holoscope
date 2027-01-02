@@ -17,7 +17,7 @@ fail() { say "$*"; exit 1; }
 
 # DB をコンテナの中の Python で扱う。アプリの版に関係なく使える
 db() { # <イメージ> <プログラム> [引数]
-  podman run --rm -i --network none --read-only --cap-drop ALL -v holoscope-data:/data \
+  podman run --rm -i --pull never --network none --read-only --cap-drop ALL -v holoscope-data:/data \
     --entrypoint /app/.venv/bin/python "$1" -c "${@:2}"
 }
 
@@ -50,11 +50,13 @@ enter_repo() {
 
 build() {
   say "ビルドしています"
-  if grep -q -- --build deploy_scripts/web/podman/deploy.sh; then
+  # 古い版の deploy.sh は、知らない引数を無視して入れ替えまで進むので、対応しているかを先に見る
+  if grep -qF -- '= --build ]' deploy_scripts/web/podman/deploy.sh; then
     deploy_scripts/web/podman/deploy.sh --build
   else # --build がなかったころの版
     podman build --build-arg VERSION="$(git rev-parse --short HEAD)" -t "$image:new" .
   fi >"$work/log" 2>&1 </dev/null || { tail -20 "$work/log" >&2; fail "ビルドできませんでした。"; }
+  podman image exists "$image:new" || fail "ビルドしたイメージが見つかりません。"
 }
 
 # ここから先で失敗したら、版、設定、データを元に戻して起動し直す。old_commit は先に決めておく
